@@ -1,7 +1,7 @@
 // Google Earth Engine Integration Service
 // Connects to your teammate's Python GEE microservice or uses simulated data
 
-const GEE_PROJECT = process.env.GEE_PROJECT || 'carbonsetu-496709';
+const GEE_PROJECT = process.env.GEE_PROJECT || 'carbonx-507617';
 const GEE_MICROSERVICE_URL = process.env.GEE_MICROSERVICE_URL || 'http://localhost:5001';
 
 // Call Python GEE microservice
@@ -38,7 +38,7 @@ async function getSatelliteFeatures(latitude, longitude) {
       features: result.features,
       coordinates: { lat: latitude, lng: longitude },
       timestamp: result.timestamp || new Date().toISOString(),
-      source: 'GEE Sentinel-2 (carbonsetu-496709)',
+      source: `GEE Sentinel-2 (${GEE_PROJECT})`,
       realData: true
     };
   } catch (error) {
@@ -88,7 +88,7 @@ async function analyzePolygon(coordinates) {
       centroid: result.centroid || centroid,
       vertexCount: coordinates.length,
       timestamp: result.timestamp || new Date().toISOString(),
-      source: 'GEE Sentinel-2 (carbonsetu-496709)',
+      source: `GEE Sentinel-2 (${GEE_PROJECT})`,
       realData: true
     };
   } catch (error) {

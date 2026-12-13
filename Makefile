@@ -28,10 +28,10 @@ restart:
 	docker compose restart
 
 dev:
-	docker compose -f docker-compose.dev.yml up --build
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 down-dev:
-	docker compose -f docker-compose.dev.yml down
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 
 logs:
 	docker compose logs -f
@@ -49,5 +49,4 @@ lint:
 	npm run lint
 
 clean:
-	docker compose down -v --remove-orphans
-	docker compose -f docker-compose.dev.yml down -v --remove-orphans
+	docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v --remove-orphans

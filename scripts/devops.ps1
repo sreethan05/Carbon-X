@@ -48,26 +48,24 @@ switch ($Command) {
         Write-Host "==> Starting CarbonX production stack..." -ForegroundColor Cyan
         docker compose up -d
         Write-Host "`nCarbonX is running!" -ForegroundColor Green
-        Write-Host "  Frontend: http://localhost:5000"
-        Write-Host "  Backend Python: http://localhost:8000"
-        Write-Host "  Backend Blockchain: http://localhost:3001"
-        Write-Host "  Redis: localhost:6379"
+        Write-Host "  Frontend (with /py-api & /bc-api reverse proxy): http://localhost:5000"
+        Write-Host "  (backend-py, backend-bc, and redis remain internal on the Docker network)"
     }
     "down" {
         Write-Host "==> Stopping CarbonX production stack..." -ForegroundColor Yellow
         docker compose down
     }
     "dev" {
-        Write-Host "==> Starting CarbonX development stack with hot reload..." -ForegroundColor Cyan
-        docker compose -f docker-compose.dev.yml up -d
+        Write-Host "==> Starting CarbonX development stack with loopback ports..." -ForegroundColor Cyan
+        docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
         Write-Host "`nCarbonX Development stack running!" -ForegroundColor Green
-        Write-Host "  Vite Dev Server: http://localhost:5000"
-        Write-Host "  FastAPI Auto-reload: http://localhost:8000"
-        Write-Host "  Blockchain Service: http://localhost:3001"
+        Write-Host "  Frontend: http://localhost:5000"
+        Write-Host "  FastAPI (loopback): http://127.0.0.1:8000"
+        Write-Host "  Redis (loopback): 127.0.0.1:6379"
     }
     "down-dev" {
         Write-Host "==> Stopping CarbonX development stack..." -ForegroundColor Yellow
-        docker compose -f docker-compose.dev.yml down
+        docker compose -f docker-compose.yml -f docker-compose.dev.yml down
     }
     "logs" {
         docker compose logs -f
@@ -81,8 +79,7 @@ switch ($Command) {
     }
     "clean" {
         Write-Host "==> Cleaning up CarbonX containers, networks, and orphaned volumes..." -ForegroundColor Red
-        docker compose down -v --remove-orphans
-        docker compose -f docker-compose.dev.yml down -v --remove-orphans
+        docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v --remove-orphans
     }
     default {
         Show-Help

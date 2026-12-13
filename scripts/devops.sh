@@ -34,26 +34,24 @@ case "$COMMAND" in
     echo -e "\033[1;36m==> Starting CarbonX production stack...\033[0m"
     docker compose up -d
     echo -e "\n\033[1;32mCarbonX is running!\033[0m"
-    echo "  Frontend: http://localhost:5000"
-    echo "  Backend Python: http://localhost:8000"
-    echo "  Backend Blockchain: http://localhost:3001"
-    echo "  Redis: localhost:6379"
+    echo "  Frontend (with /py-api & /bc-api reverse proxy): http://localhost:5000"
+    echo "  (backend-py, backend-bc, and redis remain internal on the Docker network)"
     ;;
   down)
     echo -e "\033[1;33m==> Stopping CarbonX production stack...\033[0m"
     docker compose down
     ;;
   dev)
-    echo -e "\033[1;36m==> Starting CarbonX development stack with hot reload...\033[0m"
-    docker compose -f docker-compose.dev.yml up -d
+    echo -e "\033[1;36m==> Starting CarbonX development stack with loopback ports...\033[0m"
+    docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
     echo -e "\n\033[1;32mCarbonX Development stack running!\033[0m"
-    echo "  Vite Dev Server: http://localhost:5000"
-    echo "  FastAPI Auto-reload: http://localhost:8000"
-    echo "  Blockchain Service: http://localhost:3001"
+    echo "  Frontend: http://localhost:5000"
+    echo "  FastAPI (loopback): http://127.0.0.1:8000"
+    echo "  Redis (loopback): 127.0.0.1:6379"
     ;;
   down-dev)
     echo -e "\033[1;33m==> Stopping CarbonX development stack...\033[0m"
-    docker compose -f docker-compose.dev.yml down
+    docker compose -f docker-compose.yml -f docker-compose.dev.yml down
     ;;
   logs)
     docker compose logs -f
@@ -67,8 +65,7 @@ case "$COMMAND" in
     ;;
   clean)
     echo -e "\033[1;31m==> Cleaning up CarbonX containers, networks, and orphaned volumes...\033[0m"
-    docker compose down -v --remove-orphans
-    docker compose -f docker-compose.dev.yml down -v --remove-orphans
+    docker compose -f docker-compose.yml -f docker-compose.dev.yml down -v --remove-orphans
     ;;
   *)
     show_help

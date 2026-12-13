@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - name: npm audit (high+)
@@ -53,6 +53,7 @@ jobs:
     name: Dependabot is enabled
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - name: Surface current Dependabot config
         run: |
           test -f .github/dependabot.yml || echo "NOTE: .github/dependabot.yml missing"

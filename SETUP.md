@@ -1,189 +1,87 @@
-# CarbonX — integrated stack (root `src/`, not `frontend/`)
+# CarbonX Setup Guide (`SETUP.md`)
 
-The main app lives at the **repository root** (`npm run dev` → Vite on port **5000**). The `frontend/` folder is the old standalone map UI; the GEE map is now `src/components/GEEMap.jsx`.
+The main web application lives at the repository root (`src/` → Vite on port `5000`), backed by the Python FastAPI MRV service in `backend/app/` (port `8000`) and optional Node Polygon service in `backend/src/` (port `3001`).
 
-## 1. Supabase (CarbonX project)
+---
 
-1. Open [Supabase Dashboard](https://supabase.com/dashboard/project/rbdyzeuucgqkhlikbpnd) → **Settings → API**.
-2. Copy **Project URL**, **anon key**, and **service_role key**.
+## 1. Supabase Configuration
 
-**Root `.env`:**
+1. Open your Supabase project dashboard (`ihyqhisxgdwxudnxksts` by default; see `AGENTS.md`) → **Settings → API**.
+2. Copy **Project URL**, **anon/publishable key**, and **service_role key**.
+
+**Root `.env` (Frontend):**
 
 ```env
-VITE_SUPABASE_URL=https://rbdyzeuucgqkhlikbpnd.supabase.co
+VITE_SUPABASE_URL=https://ihyqhisxgdwxudnxksts.supabase.co
 VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>
 ```
 
-**`backend/.env`:**
+**`backend/.env` (Python API):**
 
 ```env
-SUPABASE_URL=https://rbdyzeuucgqkhlikbpnd.supabase.co
-SUPABASE_ANON_KEY=<anon-key>
+SUPABASE_URL=https://ihyqhisxgdwxudnxksts.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
-GEE_PROJECT=carbonsetu-496709
+JWT_SECRET_KEY=<at-least-32-random-characters>
+GEE_PROJECT=carbonx-507617
+CARBONX_ALLOW_DEV_OTP=1
+CARBONX_ACCEPT_SIMULATED_PAYMENTS=1
 ```
 
-Schema is already applied (`profiles`, `farms`, `marketplace_listings`, `otp_codes`).
+All 10 migrations live under `supabase/` (`01_*` through `10_trust_controls.sql`). OTPs are stored in Redis (`carbonx:otp:<phone>`) with an automatic in-memory fallback when Redis is off.
 
-## 2. Python API (GEE + ML + auth + Supabase)
+---
 
-```bash
+## 2. Python FastAPI Backend (`:8000`)
+
+```powershell
 cd backend
 pip install -r requirements.txt
-# Earth Engine: earthengine authenticate
-uvicorn app.main:app --reload --port 8000
+# Earth Engine (optional for live Sentinel-2 scans): earthengine authenticate
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-## 3. Blockchain API (optional)
+Seed demo data if needed:
 
-```bash
+```powershell
+python scripts/seed_marketplace_data.py
+python scripts/seed_land_registry.py
+```
+
+---
+
+## 3. Frontend Web Client (`:5000`)
+
+```powershell
+npm install
+npm run dev   # http://localhost:5000 (proxies /py-api -> :8000, /bc-api -> :3001)
+```
+
+---
+
+## 4. Docker Compose (Local & Production)
+
+- **Production topology** (only port `5000` published; backend/Redis internal on Docker network):
+
+```powershell
+.\scripts\devops.ps1 build
+.\scripts\devops.ps1 up
+```
+
+- **Development overlay** (publishes `:8000` and `:6379` on `127.0.0.1` alongside `:5000`):
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# Or: .\scripts\devops.ps1 dev
+```
+
+---
+
+## 5. Blockchain Service (Optional Roadmap — `:3001`)
+
+```powershell
 cd backend
 npm install
-npm run dev   # port 3001
+npm run dev
 ```
 
-Set `RPC_URL`, contract addresses, and `MINTER_PRIVATE_KEY` in `backend/.env` for live chain; otherwise demo minting works.
-
-## 4. Frontend
-
-```bash
-npm install
-npm run dev   # http://localhost:5000
-```
-
-Proxies: `/py-api` → Python :8000, `/bc-api` → Node :3001.
-
-## Flow
-
-1. Register / login (phone OTP; dev OTP printed in API console).
-2. **Farm map** — GEE satellite tiles + place search + draw → **Scan AI** (Sentinel-2 via Earth Engine + biodiversity ML).
-3. **Dashboard** — combined carbon + biodiversity credits per farm.
-4. **Create listing** — mint (blockchain) + save listing (Supabase).
-5. **Marketplace** — browse farmers and buy/bid.
-# CarbonX — integrated stack (root `src/`, not `frontend/`)
-
-The main app lives at the **repository root** (`npm run dev` → Vite on port **5000**). The `frontend/` folder is the old standalone map UI; the GEE map is now `src/components/GEEMap.jsx`.
-
-## 1. Supabase (CarbonX project)
-
-1. Open [Supabase Dashboard](https://supabase.com/dashboard/project/rbdyzeuucgqkhlikbpnd) → **Settings → API**.
-2. Copy **Project URL**, **anon key**, and **service_role key**.
-
-**Root `.env`:**
-
-```env
-VITE_SUPABASE_URL=https://rbdyzeuucgqkhlikbpnd.supabase.co
-VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>
-```
-
-**`backend/.env`:**
-
-```env
-SUPABASE_URL=https://rbdyzeuucgqkhlikbpnd.supabase.co
-SUPABASE_ANON_KEY=<anon-key>
-SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
-GEE_PROJECT=carbonsetu-496709
-```
-
-Schema is already applied (`profiles`, `farms`, `marketplace_listings`, `otp_codes`).
-
-## 2. Python API (GEE + ML + auth + Supabase)
-
-```bash
-cd backend
-pip install -r requirements.txt
-# Earth Engine: earthengine authenticate
-uvicorn app.main:app --reload --port 8000
-```
-
-## 3. Blockchain API (optional)
-
-```bash
-cd backend
-npm install
-npm run dev   # port 3001
-```
-
-Set `RPC_URL`, contract addresses, and `MINTER_PRIVATE_KEY` in `backend/.env` for live chain; otherwise demo minting works.
-
-## 4. Frontend
-
-```bash
-npm install
-npm run dev   # http://localhost:5000
-```
-
-Proxies: `/py-api` → Python :8000, `/bc-api` → Node :3001.
-
-## Flow
-
-1. Register / login (phone OTP; dev OTP printed in API console).
-2. **Farm map** — GEE satellite tiles + place search + draw → **Scan AI** (Sentinel-2 via Earth Engine + biodiversity ML).
-3. **Dashboard** — combined carbon + biodiversity credits per farm.
-4. **Create listing** — mint (blockchain) + save listing (Supabase).
-5. **Marketplace** — browse farmers and buy/bid.
-# CarbonX — integrated stack (root `src/`, not `frontend/`)
-
-The main app lives at the **repository root** (`npm run dev` → Vite on port **5000**). The `frontend/` folder is the old standalone map UI; the GEE map is now `src/components/GEEMap.jsx`.
-
-## 1. Supabase (CarbonX project)
-
-1. Open [Supabase Dashboard](https://supabase.com/dashboard/project/rbdyzeuucgqkhlikbpnd) → **Settings → API**.
-2. Copy **Project URL**, **anon key**, and **service_role key**.
-
-**Root `.env`:**
-
-```env
-VITE_SUPABASE_URL=https://rbdyzeuucgqkhlikbpnd.supabase.co
-VITE_SUPABASE_ANON_KEY=<anon-or-publishable-key>
-```
-
-**`backend/.env`:**
-
-```env
-SUPABASE_URL=https://rbdyzeuucgqkhlikbpnd.supabase.co
-SUPABASE_ANON_KEY=<anon-key>
-SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
-GEE_PROJECT=carbonsetu-496709
-TWILIO_ACCOUNT_SID=<sid>
-TWILIO_AUTH_TOKEN=<token>
-TWILIO_PHONE_NUMBER=<twilio-number>
-```
-
-Schema is already applied (`profiles`, `farms`, `marketplace_listings`, `otp_codes`).
-
-## 2. Python API (GEE + ML + auth + Supabase)
-
-```bash
-cd backend
-pip install -r requirements.txt
-# Earth Engine: earthengine authenticate
-uvicorn app.main:app --reload --port 8000
-```
-
-## 3. Blockchain API (optional)
-
-```bash
-cd backend
-npm install
-npm run dev   # port 3001
-```
-
-Set `RPC_URL`, contract addresses, and `MINTER_PRIVATE_KEY` in `backend/.env` for live chain; otherwise demo minting works.
-
-## 4. Frontend
-
-```bash
-npm install
-npm run dev   # http://localhost:5000
-```
-
-Proxies: `/py-api` → Python :8000, `/bc-api` → Node :3001.
-
-## Flow
-
-1. Register / login (phone OTP delivered through Twilio).
-2. **Farm map** — GEE satellite tiles + place search + draw → **Scan AI** (Sentinel-2 via Earth Engine + biodiversity ML).
-3. **Dashboard** — combined carbon + biodiversity credits per farm.
-4. **Create listing** — mint (blockchain) + save listing (Supabase).
-5. **Marketplace** — browse farmers and buy/bid.
+Requires `RPC_URL`, contract addresses, private keys, and `BLOCKCHAIN_API_SECRET` in `backend/.env` for live testnet writes. Live operational settlement in CarbonX uses PostgreSQL + the SHA-256 hash ledger (`ledger_events`).
