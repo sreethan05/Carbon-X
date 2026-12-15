@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Sparkles, AlertTriangle } from 'lucide-react';
 import BadgePill from '../components/BadgePill';
 import { useAuth } from '../context/AuthContext';
@@ -7,12 +7,12 @@ import { createMarketplaceListing } from '../services/api';
 
 export default function CreateListing() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { farms, refreshUser } = useAuth();
 
-  const [volume, setVolume] = useState(1);
-  const [unitPrice, setUnitPrice] = useState(340);
-  const [assignedBadge, setAssignedBadge] = useState('DOCUMENT');
-  const [selectedFarmId, setSelectedFarmId] = useState('');
+  const [selectedFarmOverride, setSelectedFarmOverride] = useState('');
+  const [volumeEdit, setVolumeEdit] = useState(null); // { farmId, value }
+  const [priceEdit, setPriceEdit] = useState(null);   // { farmId, value }
   const [isPublishing, setIsPublishing] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -26,35 +26,40 @@ export default function CreateListing() {
     }
   };
 
-  // Pick verified farms with available credits
-  const sellableFarms = (farms || []).filter((f) => (parseFloat(f.total_credits) || 0) > 0);
+  // Pick verified/approved farms with available credits (unverified PENDING/FLAGGED cannot be listed)
+  const sellableFarms = (farms || []).filter((f) => {
+    const hasCredits = (parseFloat(f.total_credits) || 0) > 0;
+    const st = String(f.status || '').toUpperCase();
+    return hasCredits && st !== 'PENDING' && st !== 'FLAGGED';
+  });
 
   useEffect(() => {
-    refreshUser();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const timer = setTimeout(() => {
+      refreshUser();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [refreshUser]);
 
-  useEffect(() => {
-    if (sellableFarms.length > 0 && !selectedFarmId) {
-      setSelectedFarmId(sellableFarms[0].id);
-    }
-  }, [sellableFarms.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const requestedFarmId = location.state?.farmId || '';
+  const selectedFarm =
+    sellableFarms.find((f) => f.id === selectedFarmOverride) ||
+    (requestedFarmId && sellableFarms.find((f) => f.id === requestedFarmId)) ||
+    sellableFarms[0] ||
+    null;
+  const selectedFarmId = selectedFarm?.id || '';
+  const setSelectedFarmId = (id) => setSelectedFarmOverride(id);
 
-  const selectedFarm = sellableFarms.find((f) => f.id === selectedFarmId) || sellableFarms[0] || null;
   const rawAvail = parseFloat(selectedFarm?.total_credits);
   const maxVolume = selectedFarm && Number.isFinite(rawAvail) ? Math.max(0, rawAvail) : 0;
   const minVolume = maxVolume > 0 ? (maxVolume < 0.5 ? 0.1 : 0.5) : 0;
+  const defaultVolume = maxVolume > 0 ? Math.min(maxVolume, Math.max(minVolume, 1)) : 0;
+  const assignedBadge = selectedFarm?.badge || 'DOCUMENT';
+  const defaultPrice = selectedFarm?.benchmark || getBadgeBenchmark(assignedBadge);
 
-  useEffect(() => {
-    if (selectedFarm) {
-      const raw = parseFloat(selectedFarm.total_credits);
-      const avail = Number.isFinite(raw) ? Math.max(0, raw) : 0;
-      const minV = avail > 0 ? (avail < 0.5 ? 0.1 : 0.5) : 0;
-      setVolume(avail > 0 ? Math.min(avail, Math.max(minV, 1)) : 0);
-      const badge = selectedFarm.badge || 'DOCUMENT';
-      setAssignedBadge(badge);
-      setUnitPrice(selectedFarm.benchmark || getBadgeBenchmark(badge));
-    }
-  }, [selectedFarmId, selectedFarm]);
+  const volume = volumeEdit && volumeEdit.farmId === selectedFarmId ? volumeEdit.value : defaultVolume;
+  const unitPrice = priceEdit && priceEdit.farmId === selectedFarmId ? priceEdit.value : defaultPrice;
+  const setVolume = (val) => setVolumeEdit({ farmId: selectedFarmId, value: val });
+  const setUnitPrice = (val) => setPriceEdit({ farmId: selectedFarmId, value: val });
 
   // Live revenue calculations (mirrors backend services/split_engine.py:
   // farmer 70% floor, FPO 5% only when involvement is proven, platform

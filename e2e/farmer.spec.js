@@ -105,6 +105,7 @@ test.describe('farmer demo session (demo credentials, DB-off)', () => {
     await expect(
       page.getByText(/Trust Engine & Tamper-Evident Ledger/)
     ).toBeVisible();
+    await expect(page.getByText('UNRATED', { exact: true })).toHaveCount(0);
   });
 
   test('wallet states the 70% settlement floor, not a payout promise', async ({
@@ -168,6 +169,20 @@ test.describe('farmer demo session (demo credentials, DB-off)', () => {
       .first();
     await expect(row).toBeVisible();
     await expect(row.getByText('Open', { exact: true })).toBeVisible();
+  });
+
+  test('create listing renders verified eligible footprint without unrated fallback', async ({
+    page,
+    request,
+  }) => {
+    await startDemoFarmerSession(request, page);
+    await page.goto('/create-listing', { waitUntil: 'domcontentloaded' });
+
+    await expect(
+      page.getByRole('heading', { name: 'Create Marketplace Credit Listing' })
+    ).toBeVisible();
+    await expect(page.getByText('Verified Parcel Footprint')).toBeVisible();
+    await expect(page.getByText('UNRATED', { exact: true })).toHaveCount(0);
   });
 });
 

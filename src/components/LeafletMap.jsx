@@ -181,11 +181,17 @@ export default function LeafletMap({
   // Never fabricate a boundary: start empty unless the caller supplies real
   // geometry (e.g., a locked cadastral registry polygon for Tier 1A).
   const [polygonPoints, setPolygonPoints] = useState(initialPoints || []);
+  const [prevInitialPoints, setPrevInitialPoints] = useState(initialPoints);
   const [polygonClosed, setPolygonClosed] = useState(Boolean(initialPoints && initialPoints.length >= 3));
-  // Only emit GeoJSON once the polygon comes from real input (registry
-  // geometry or a user-drawn boundary) — a mount with no data must not
-  // silently submit a placeholder square as the parcel.
   const [polygonTouched, setPolygonTouched] = useState(Boolean(initialPoints && initialPoints.length >= 3));
+  if (initialPoints !== prevInitialPoints) {
+    setPrevInitialPoints(initialPoints);
+    if (initialPoints && initialPoints.length >= 3) {
+      setPolygonPoints(initialPoints);
+      setPolygonClosed(true);
+      setPolygonTouched(true);
+    }
+  }
   const [status, setStatus] = useState(readOnly ? '🔒 Cadastral Boundary Locked (Tier 1A)' : '');
   const [heatmapActive, setHeatmapActive] = useState(false);
 
@@ -201,14 +207,6 @@ export default function LeafletMap({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (initialPoints && initialPoints.length >= 3) {
-      setPolygonPoints(initialPoints);
-      setPolygonClosed(true);
-      setPolygonTouched(true);
-    }
-  }, [initialPoints]);
 
   const emitGeojson = useCallback((pts) => {
     if (!pts || pts.length < 3) return;

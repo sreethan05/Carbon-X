@@ -41,7 +41,14 @@ const RouteFallback = () => (
 function ProtectedRoute({ children, roles }) {
   const { isAuthenticated, role, loading } = useAuth();
   if (loading) return <div className="min-h-screen grid place-items-center text-sm text-slate-600">Restoring your secure session…</div>;
-  if (!isAuthenticated) return <Navigate to="/farmer/login" replace />;
+  if (!isAuthenticated) {
+    const loginPath = roles?.includes('buyer')
+      ? '/corporate/login'
+      : roles?.includes('fpo') && !roles?.includes('farmer')
+        ? '/fpo/login'
+        : '/farmer/login';
+    return <Navigate to={loginPath} replace />;
+  }
   if (roles && !roles.includes(role)) return <Navigate to="/dashboard" replace />;
   return children;
 }
@@ -99,12 +106,12 @@ export default function App() {
               <Route path="/submission-success" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><SuccessScreen /></ProtectedRoute>} />
 
               {/* Farmer Dashboard & Analytics & Wallet */}
-              <Route path="/farmer/dashboard" element={<ProtectedRoute><FarmerDashboard /></ProtectedRoute>} />
+              <Route path="/farmer/dashboard" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><FarmerDashboard /></ProtectedRoute>} />
               <Route path="/dashboard" element={<ProtectedRoute><DashboardRouter /></ProtectedRoute>} />
-              <Route path="/farmer/passport/:farmId" element={<ProtectedRoute><DetailedFarmAnalytics /></ProtectedRoute>} />
-              <Route path="/farm-analytics" element={<ProtectedRoute><DetailedFarmAnalytics /></ProtectedRoute>} />
-              <Route path="/farmer/wallet" element={<ProtectedRoute><CarbonWallet /></ProtectedRoute>} />
-              <Route path="/wallet" element={<ProtectedRoute><CarbonWallet /></ProtectedRoute>} />
+              <Route path="/farmer/passport/:farmId" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><DetailedFarmAnalytics /></ProtectedRoute>} />
+              <Route path="/farm-analytics" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><DetailedFarmAnalytics /></ProtectedRoute>} />
+              <Route path="/farmer/wallet" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><CarbonWallet /></ProtectedRoute>} />
+              <Route path="/wallet" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><CarbonWallet /></ProtectedRoute>} />
 
               {/* FPO Command Center & Pooling */}
               <Route path="/fpo/dashboard" element={<ProtectedRoute roles={['fpo', 'verifier']}><FPODashboard /></ProtectedRoute>} />
@@ -118,7 +125,7 @@ export default function App() {
               <Route path="/corporate-welcome" element={<CorporateWelcome />} />
               <Route path="/corporate/dashboard" element={<ProtectedRoute roles={['buyer']}><CorporateDashboard /></ProtectedRoute>} />
               <Route path="/marketplace" element={<Marketplace />} />
-              <Route path="/create-listing" element={<ProtectedRoute><CreateListing /></ProtectedRoute>} />
+              <Route path="/create-listing" element={<ProtectedRoute roles={['farmer', 'fpo', 'verifier', 'admin']}><CreateListing /></ProtectedRoute>} />
               <Route path="/marketplace/checkout" element={<ProtectedRoute roles={['buyer']}><CorporateCreditAnalysis /></ProtectedRoute>} />
               <Route path="/credit-analysis/:id" element={<ProtectedRoute roles={['buyer']}><CorporateCreditAnalysis /></ProtectedRoute>} />
               <Route path="/buyer/certificates/:certId" element={<ProtectedRoute roles={['buyer']}><CertificateRetirementPage /></ProtectedRoute>} />

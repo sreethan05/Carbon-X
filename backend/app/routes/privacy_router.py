@@ -24,7 +24,7 @@ ops_router = APIRouter(prefix="/ops/privacy", tags=["ops", "privacy"])
 def _phone(user: dict) -> str:
     phone = privacy.normalize_phone(user.get("phone") or "")
     if not phone:
-        raise HTTPException(status_code=401, detail="A farmer phone session is required")
+        raise HTTPException(status_code=403, detail="This privacy action requires a phone-registered profile")
     return phone
 
 

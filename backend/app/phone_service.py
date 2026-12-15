@@ -7,7 +7,7 @@ backend/.env. Without them, dev-mode fallback logs the OTP and returns dev_otp.
 """
 
 import os
-import random
+import secrets
 import re
 
 from app import config as app_config
@@ -19,7 +19,7 @@ OTP_TTL_MINUTES = max(1, app_config.OTP_TTL_SECONDS // 60)
 
 
 def generate_otp() -> str:
-    return str(random.randint(100000, 999999))
+    return str(secrets.randbelow(900000) + 100000)
 
 
 def _is_placeholder(v: str) -> bool:

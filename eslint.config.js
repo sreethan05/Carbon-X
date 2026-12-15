@@ -5,7 +5,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 
 export default [
-  { ignores: ['dist', 'backend', 'blockchain', 'node_modules', '.kilo', 'load-tests', 'test-results', 'playwright-report'] },
+  { ignores: ['dist', 'backend', 'blockchain', 'ml', 'node_modules', '.kilo', 'load-tests', 'test-results', 'playwright-report'] },
   {
     files: ['tests/**', 'e2e/**', 'playwright.config.js', 'vitest.config.js'],
     languageOptions: {

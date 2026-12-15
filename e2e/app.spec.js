@@ -164,10 +164,60 @@ test.describe('corporate buyer journey (demo credentials, DB-off)', () => {
     await expect(checkout.getByRole('alert')).toContainText('Listing is no longer available.');
     expect(attempts).toBe(2);
   });
+
+  test('corporate buyer visits Trust Center and Support without 401 auto-logout', async ({ page }) => {
+    await signInBuyer(page);
+    const tokenBefore = await page.evaluate(() => localStorage.getItem('carbonx_token'));
+    expect(tokenBefore).toBeTruthy();
+
+    await page.goto('/trust', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: /What CarbonX can prove/ })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('carbonx_token'))).toBe(tokenBefore);
+
+    const uniqueBuyerTitle = `Corporate receipt query (E2E ${Date.now()})`;
+    await page.goto('/support', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Support & Transparency Center' })).toBeVisible();
+    await page
+      .getByPlaceholder('Short title (e.g. Boundary misses the south canal)')
+      .fill(uniqueBuyerTitle);
+    await page
+      .getByPlaceholder('Describe what is wrong, what should change, and when it started.')
+      .fill('Need GST invoice attachment confirmation for the latest corporate settlement.');
+    await page.getByRole('button', { name: 'File request' }).click();
+    await expect(page.getByText('Request filed')).toBeVisible();
+    await expect(page.getByText(uniqueBuyerTitle)).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('carbonx_token'))).toBe(tokenBefore);
+  });
+
+  test('retired certificate verifies publicly and unknown certificate fails safely', async ({ page }) => {
+    await signInBuyer(page);
+    await page.goto('/marketplace', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Buy Credits', exact: true }).first().click();
+    const checkout = page.getByRole('dialog', { name: 'Confirm Credit Escrow Purchase' });
+    const response = page.waitForResponse(
+      (res) => res.url().endsWith('/py-api/payments/checkout') && res.request().method() === 'POST'
+    );
+    await checkout.getByRole('button', { name: 'Confirm & Lock Escrow' }).click();
+    const receipt = await (await response).json();
+    const certId = receipt.settlement.certificate_id;
+
+    await page.evaluate(() => {
+      localStorage.removeItem('carbonx_token');
+      localStorage.removeItem('carbonx_user');
+    });
+    await page.goto(`/verify/${encodeURIComponent(certId)}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Public Credit Verification' })).toBeVisible();
+    await expect(page.getByText('Verified — permanently retired')).toBeVisible();
+    await expect(page.getByText('Verified Telangana Smallholder')).toBeVisible();
+
+    await page.goto('/verify/CX-0000-NONEXISTENT-999', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'Public Credit Verification' })).toBeVisible();
+    await expect(page.getByText(/Certificate not found|No retired certificate found/i)).toBeVisible();
+  });
 });
 
 test.describe('accessibility (axe-core)', () => {
-  const gatedRoutes = ['/', '/marketplace', '/trust', '/corporate/login'];
+  const gatedRoutes = ['/', '/marketplace', '/trust', '/verify', '/corporate/login'];
 
   for (const path of gatedRoutes) {
     test(`no critical accessibility violations on ${path}`, async ({ page }) => {

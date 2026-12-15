@@ -15,7 +15,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "in.carbonx.carbonx_mobile"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -25,11 +24,42 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseKeyPath = System.getenv("CARBONX_KEYSTORE_PATH")
+    val releaseStorePassword = System.getenv("CARBONX_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("CARBONX_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("CARBONX_KEY_PASSWORD")
+    val releaseSigningValues = listOf(
+        releaseKeyPath,
+        releaseStorePassword,
+        releaseKeyAlias,
+        releaseKeyPassword,
+    )
+    val hasReleaseSigningValues = releaseSigningValues.any { !it.isNullOrBlank() }
+    val hasAllReleaseSigningValues = releaseSigningValues.all { !it.isNullOrBlank() }
+    val releaseKeystoreExists = releaseKeyPath?.let { file(it).isFile } == true
+
+    if (hasReleaseSigningValues && (!hasAllReleaseSigningValues || !releaseKeystoreExists)) {
+        throw GradleException(
+            "Release signing requires all CARBONX_KEYSTORE_* variables and an existing keystore file."
+        )
+    }
+
+    if (hasAllReleaseSigningValues && releaseKeystoreExists) {
+        signingConfigs.create("carbonxRelease") {
+            storeFile = file(releaseKeyPath!!)
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasAllReleaseSigningValues && releaseKeystoreExists) {
+                signingConfigs.getByName("carbonxRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

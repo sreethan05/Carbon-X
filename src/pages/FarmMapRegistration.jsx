@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowRight, AlertTriangle, ShieldCheck, Check, Edit3, X, Loader2 } from 'lucide-react';
 import VerificationBadge from '../components/VerificationBadge';
@@ -61,7 +61,6 @@ export default function FarmMapRegistration() {
 
   // Live calculated state from map drawing
   const [drawnAreaHa, setDrawnAreaHa] = useState(registryAreaHa ?? 0);
-  const [assignedBadge, setAssignedBadge] = useState(initialBadge);
   const [showConfirmationModal, setShowConfirmationModal] = useState(false);
   const [showAdvisory, setShowAdvisory] = useState(true);
   const [submitError, setSubmitError] = useState('');
@@ -71,17 +70,10 @@ export default function FarmMapRegistration() {
   const areaDiffHa = hasReference ? Math.abs(drawnAreaHa - registryAreaHa) : 0;
   const variancePercent = hasReference && registryAreaHa > 0 ? (areaDiffHa / registryAreaHa) * 100 : 0;
   const isWithinTolerance = hasReference ? variancePercent <= 20 : true;
-
-  useEffect(() => {
-    // If mismatch is outside 20% tolerance, flag as advisory FPO review
-    // (without hard-blocking). Locked registry geometry (Tier 1A) is the
-    // authoritative record and is never flagged by the drawn-area check.
-    if (!isReadOnly && hasReference && !isWithinTolerance) {
-      setAssignedBadge('PENDING');
-    } else {
-      setAssignedBadge(initialBadge);
-    }
-  }, [isReadOnly, hasReference, isWithinTolerance, initialBadge]);
+  // If mismatch is outside 20% tolerance, flag as advisory FPO review
+  // (without hard-blocking). Locked registry geometry (Tier 1A) is the
+  // authoritative record and is never flagged by the drawn-area check.
+  const assignedBadge = (!isReadOnly && hasReference && !isWithinTolerance) ? 'PENDING' : initialBadge;
 
   const [parcelGeojson, setParcelGeojson] = useState(navState.geojson || null);
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   MapPin,
@@ -73,32 +73,30 @@ export default function FarmerDashboard() {
     };
   });
 
-  const [selectedFarmIndex, setSelectedFarmIndex] = useState(0);
+  const [selectedFarmOverride, setSelectedFarmOverride] = useState(null);
 
-  // Synchronize selected farm with route navigation state if explicit farmId or surveyNumber was passed
-  useEffect(() => {
-    if (farms.length > 0 && (navState.surveyNumber || navState.farmId)) {
-      const cleanNavSurvey = navState.surveyNumber
-        ? String(navState.surveyNumber).replace(/^Survey /, '').trim()
-        : '';
-      const matchIdx = farms.findIndex((f) => {
-        if (navState.farmId && f.id === navState.farmId) return true;
-        if (
-          cleanNavSurvey &&
-          (f.surveyNumber === cleanNavSurvey || f.surveyNumber.toLowerCase() === cleanNavSurvey.toLowerCase())
-        ) {
-          return true;
-        }
-        return false;
-      });
-      if (matchIdx !== -1) {
-        setSelectedFarmIndex(matchIdx);
+  const navMatchedIndex = useMemo(() => {
+    if (farms.length === 0 || (!navState.surveyNumber && !navState.farmId)) return 0;
+    const cleanNavSurvey = navState.surveyNumber
+      ? String(navState.surveyNumber).replace(/^Survey /, '').trim()
+      : '';
+    const matchIdx = farms.findIndex((f) => {
+      if (navState.farmId && f.id === navState.farmId) return true;
+      if (
+        cleanNavSurvey &&
+        (f.surveyNumber === cleanNavSurvey || f.surveyNumber.toLowerCase() === cleanNavSurvey.toLowerCase())
+      ) {
+        return true;
       }
-    }
-  }, [navState.surveyNumber, navState.farmId, farms.length]); // eslint-disable-line react-hooks/exhaustive-deps
+      return false;
+    });
+    return matchIdx !== -1 ? matchIdx : 0;
+  }, [farms, navState.surveyNumber, navState.farmId]);
 
-  // Bound index safely
-  const activeIndex = selectedFarmIndex >= 0 && selectedFarmIndex < farms.length ? selectedFarmIndex : 0;
+  const activeIndex = selectedFarmOverride !== null && selectedFarmOverride >= 0 && selectedFarmOverride < farms.length
+    ? selectedFarmOverride
+    : navMatchedIndex;
+  const setSelectedFarmIndex = (idx) => setSelectedFarmOverride(idx);
 
   // If navigated with explicit farmer details state (e.g. from FPO Dashboard)
   const farmerName = navState.farmerName || user?.name || 'Farmer';

@@ -29,7 +29,7 @@ secrets/
 # Logs and runtime files
 logs/
 *.log
-src/train_log.txt
+ml/train_log.txt
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -62,7 +62,7 @@ __pycache__/
 
 # Generated data and model artifacts
 /artifacts/
-src/artifacts/
+ml/artifacts/
 data/
 mlruns/
 uploads/

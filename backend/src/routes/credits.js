@@ -1,6 +1,29 @@
 const express = require('express');
 const router = express.Router();
 const blockchain = require('../services/blockchain');
+const crypto = require('crypto');
+
+function internalWriteAuth(req, res, next) {
+  const configuredSecret = String(process.env.BLOCKCHAIN_API_SECRET || '');
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'Blockchain write authentication is not configured' });
+  }
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(req.get('authorization') || ''));
+  const supplied = String(req.get('x-internal-key') || (bearer && bearer[1]) || '');
+  const expected = Buffer.from(configuredSecret);
+  const actual = Buffer.from(supplied);
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
+    return res.status(401).json({ error: 'Invalid internal API key' });
+  }
+  return next();
+}
+
+router.use((req, res, next) => {
+  if (req.method === 'POST' && ['/mint', '/list', '/buy', '/retire'].includes(req.path)) {
+    return internalWriteAuth(req, res, next);
+  }
+  return next();
+});
 
 function chainError(res, error, fallback) {
   const msg = error.message || fallback;

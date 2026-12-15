@@ -140,16 +140,25 @@ class MLServingTests(unittest.TestCase):
             ml_service._bio_score_scaler = orig_scaler
 
     def test_soc_prediction_structure_and_fallback(self):
-        """SOC prediction returns SoilGrids prior when model is not serving, and unavailable when None."""
+        """Non-circular RS SOC model serves when passing quality gate; prior/unavailable fallback holds."""
         ml_service._load_models()
         out = ml_service.predict_soc(_realistic_features())
         self.assertIn("soc_tco2e_ha", out)
         self.assertIn("p10", out)
         self.assertIn("p50", out)
         self.assertIn("p90", out)
-        self.assertEqual(out["ml_source"], "soilgrids_prior")
         self.assertLessEqual(out["p10"], out["p50"])
         self.assertLessEqual(out["p50"], out["p90"])
+        if ml_service._serving_enabled.get("soc"):
+            self.assertEqual(out["ml_source"], "quantile_regressor_v1_soc")
+            self.assertGreater(out["soc_tco2e_ha"], 0)
+        else:
+            self.assertEqual(out["ml_source"], "soilgrids_prior")
+
+        # Partial SoilGrids prior without full RS features falls back cleanly
+        out_prior = ml_service.predict_soc({"SOILGRIDS_SOC_STOCK": 50.0})
+        self.assertEqual(out_prior["ml_source"], "soilgrids_prior")
+        self.assertGreater(out_prior["soc_tco2e_ha"], 0)
 
         # Completely unavailable fallback
         out_none = ml_service.predict_soc(None)
@@ -158,6 +167,17 @@ class MLServingTests(unittest.TestCase):
         self.assertEqual(out_none["p10"], 0)
         self.assertEqual(out_none["p50"], 0)
         self.assertEqual(out_none["p90"], 0)
+
+    def test_model_card_strict_json_and_non_circular_soc_contract(self):
+        """model_card.json must parse without NaN and exclude SOILGRIDS_* from SOC features."""
+        import json
+        card_path = os.path.join(ml_service.BASE_DIR, "ml/models/model_card.json")
+        with open(card_path, "r", encoding="utf-8") as fh:
+            card = json.loads(fh.read(), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+        self.assertEqual(card.get("features_source"), "extracted")
+        soc_cols = card.get("soc", {}).get("feature_cols") or []
+        self.assertEqual(soc_cols, ml_service.FEATURE_ORDER[:26])
+        self.assertTrue(all(not c.startswith("SOILGRIDS_") for c in soc_cols))
 
     def test_zero_ndvi_not_coerced_to_default(self):
         """Ensure ndvi=0.0 is not treated as None and coerced to 0.45."""

@@ -28,6 +28,13 @@ FARMERS = {
     "9000000004": {"name": "Farida Begum", "state": "Telangana", "district": "Nalgonda", "village": "Devarakonda", "upi": "faridabegum@upi"},
 }
 
+# Demo FPO lookup records include only the officer identities represented by
+# the existing demo profiles; this keeps offline login scoped and deterministic.
+FPOS = {
+    key: {"name": "Khammam Farmer Producer Org", "officer_phone": "9000000001"}
+    for key in ("fpo-tg-001", "fpo-khammam", "khammam fpo", "fpo001")
+}
+
 FARMS = [
     {"key": "venkat_rice", "phone": "9000000001", "name": "Sri Venkateswara Organic Farm", "crop": "Rice", "area": 2.4, "carbon": 82, "score": 720, "ndvi": 0.78, "evi": 0.65, "soil": 41, "trees": 28, "irrigation": "Drip"},
     {"key": "venkat_maize", "phone": "9000000001", "name": "Godavari Maize Plot", "crop": "Maize", "area": 1.6, "carbon": 64, "score": 260, "ndvi": 0.71, "evi": 0.58, "soil": 36, "trees": 12, "irrigation": "Canal"},

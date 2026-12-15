@@ -3,6 +3,7 @@ import {
   buyCredits,
   combinedCredits,
   getMarketplaceListings,
+  getPublicVerification,
   sendOtp,
 } from '../../src/services/api';
 import { farmToAnalytics, listingToAuction } from '../../src/utils/farmAnalytics';
@@ -221,7 +222,13 @@ describe('farmToAnalytics()', () => {
       soilCarbon: '31.5% SOC',
       carbonPot: '12 t CO2e/yr',
     });
-    expect(a.ndviTrend).toHaveLength(12);
+    expect(a.ndviTrend).toEqual([]);
+  });
+
+  it('preserves explicit real ndvi_trend without fabricating values', () => {
+    const sampleTrend = [{ month: 'Jan 26', historical: 0.62, forecast: null }];
+    const a = farmToAnalytics({ id: 'f2', ndvi_trend: sampleTrend });
+    expect(a.ndviTrend).toEqual(sampleTrend);
   });
 
   it('degrades gracefully for an empty row', () => {
@@ -247,5 +254,42 @@ describe('listingToAuction()', () => {
     expect(card.crop).toBe('Carbon Credits');
     expect(card.credits).toBe('0.0 tCO2e');
     expect(card.currentBid).toBe('₹520/credit');
+  });
+});
+
+// ── public verification & session error boundaries ───────────────────────────
+describe('Slice 3 public verify & auth session guards', () => {
+  it('requests /py-api/verify/<id> with URL encoding for partial certificates', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponder({ success: true, status: 'RETIRED', certificate_id: 'CX-2026-CERT-ABCDEF12-01' }, 200))
+    );
+    const res = await getPublicVerification('CX-2026-CERT-ABCDEF12-01');
+    expect(fetch.mock.calls[0][0]).toBe('/py-api/verify/CX-2026-CERT-ABCDEF12-01');
+    expect(res.status).toBe('RETIRED');
+    expect(res.httpStatus).toBe(200);
+  });
+
+  it('emits carbonx:unauthorized only on 401 when a token is stored, never on 403', async () => {
+    const listener = vi.fn();
+    window.addEventListener('carbonx:unauthorized', listener);
+    try {
+      localStorage.setItem('carbonx_token', 'buyer-jwt');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => jsonResponder({ success: false, code: 'FORBIDDEN', message: 'Farmer phone required' }, 403))
+      );
+      await getMarketplaceListings();
+      expect(listener).not.toHaveBeenCalled();
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => jsonResponder({ success: false, code: 'UNAUTHORIZED', message: 'Expired' }, 401))
+      );
+      await getMarketplaceListings();
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('carbonx:unauthorized', listener);
+    }
   });
 });

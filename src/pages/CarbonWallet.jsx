@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Wallet, ArrowRight, CheckCircle2, Building, ArrowLeft, ShieldCheck, AlertTriangle, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -32,44 +32,54 @@ export default function CarbonWallet() {
   // Itemized transaction ledger from the real wallet API
   const [transactions, setTransactions] = useState([]);
 
+  const applyWalletData = useCallback((data) => {
+    if (data && data.success) {
+      setLoadError('');
+      setTotalEarned(data.total_earned || 0);
+      setPendingEscrow(data.escrow_pending || 0);
+      setWithdrawableUpi(data.withdrawable_upi || 0);
+      setFarmerShareTotal(data.farmer_share_total || 0);
+      setFpoShareTotal(data.fpo_share_total || 0);
+      setPlatformShareTotal(data.platform_share_total || 0);
+      setUpiIdInput(data.upi_id || user?.upi || '');
+      setDemoMode(!!data.demo_mode);
+      setReconciliation(data.reconciliation || null);
+      setPayoutNote(data.payout_note || '');
+      setTransactions((data.transactions || []).map((t) => ({
+        date: t.date,
+        txId: t.tx_id,
+        source: t.source,
+        creditsSold: t.credits_sold,
+        rate: t.rate,
+        gross: t.gross,
+        farmerShare: t.farmer_share ?? 0,
+        fpoShare: t.fpo_share ?? 0,
+        platformShare: t.platform_share ?? 0,
+        splitModel: t.split_model || '3-way',
+        ledgerHash: t.ledger_hash,
+        status: t.status,
+      })));
+    } else {
+      setLoadError((data && (data.message || data.detail)) || 'Could not load wallet data');
+    }
+  }, [user?.upi]);
+
   const loadWallet = async () => {
     setLoadError('');
     try {
-      const data = await getWallet();
-      if (data && data.success) {
-        setTotalEarned(data.total_earned || 0);
-        setPendingEscrow(data.escrow_pending || 0);
-        setWithdrawableUpi(data.withdrawable_upi || 0);
-        setFarmerShareTotal(data.farmer_share_total || 0);
-        setFpoShareTotal(data.fpo_share_total || 0);
-        setPlatformShareTotal(data.platform_share_total || 0);
-        setUpiIdInput(data.upi_id || user?.upi || '');
-        setDemoMode(!!data.demo_mode);
-        setReconciliation(data.reconciliation || null);
-        setPayoutNote(data.payout_note || '');
-        setTransactions((data.transactions || []).map((t) => ({
-          date: t.date,
-          txId: t.tx_id,
-          source: t.source,
-          creditsSold: t.credits_sold,
-          rate: t.rate,
-          gross: t.gross,
-          farmerShare: t.farmer_share ?? 0,
-          fpoShare: t.fpo_share ?? 0,
-          platformShare: t.platform_share ?? 0,
-          splitModel: t.split_model || '3-way',
-          ledgerHash: t.ledger_hash,
-          status: t.status,
-        })));
-      } else {
-        setLoadError((data && (data.message || data.detail)) || 'Could not load wallet data');
-      }
+      applyWalletData(await getWallet());
     } catch {
       setLoadError('Wallet service unreachable. Please try again.');
     }
   };
 
-  useEffect(() => { loadWallet(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let active = true;
+    getWallet()
+      .then((data) => { if (active) applyWalletData(data); })
+      .catch(() => { if (active) setLoadError('Wallet service unreachable. Please try again.'); });
+    return () => { active = false; };
+  }, [applyWalletData]);
 
   const startDemoSession = async () => {
     setIsStartingDemo(true);

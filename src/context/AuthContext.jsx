@@ -122,9 +122,15 @@ export function AuthProvider({ children }) {
   }, [logout, syncLanguage]);
 
   useEffect(() => {
-    if (token) {
-      refreshUser(token);
-    }
+    if (!token) return undefined;
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) refreshUser(token);
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [token, refreshUser]);
 
   // Global listener for 401 UNAUTHORIZED notifications dispatched by api.js

@@ -61,8 +61,8 @@ export default function TrustCenter() {
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoading(true);
     const [p, v, c] = await Promise.all([
       getPrivacyPolicy(),
       getValidationStatus(),
@@ -71,7 +71,7 @@ export default function TrustCenter() {
     if (p.success) setPolicy(p);
     if (v.success) setValidation(v);
     if (c.success) setClaims(c);
-    if (isAuthenticated) {
+    if (isAuthenticated && user?.phone) {
       const [consentRes, reqRes, deletionRes] = await Promise.all([
         getPrivacyConsent(),
         getPrivacyRequests(),
@@ -87,11 +87,24 @@ export default function TrustCenter() {
       }
       if (reqRes.success) setRequests(reqRes.requests || []);
       if (deletionRes.success) setDeletion(deletionRes);
+    } else {
+      setConsent(null);
+      setRequests([]);
+      setDeletion(null);
     }
     setLoading(false);
-  }, [isAuthenticated]);
+  }, [isAuthenticated, user?.phone]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) refresh(false);
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [refresh]);
 
   const purposes = policy?.purposes || {};
   const status = validation?.status || 'proxy_unvalidated';
@@ -306,7 +319,7 @@ export default function TrustCenter() {
             </div>
           </Section>
 
-          {isAuthenticated ? (
+          {isAuthenticated && user?.phone ? (
             <>
               <Section
                 icon={FileCheck2}
@@ -472,8 +485,12 @@ export default function TrustCenter() {
             </>
           ) : (
             <div className="rounded-2xl border border-forest-100 bg-white p-5 text-xs text-agriText-muted">
-              Sign in as a farmer to manage consent, download your data, request a correction or delete your account.
-              <span className="block mt-1 text-carbon-700 font-semibold">Signed in as {user?.name || 'a guest'}.</span>
+              {isAuthenticated
+                ? 'Farmer consent, data archive export, correction, and deletion controls apply to phone-registered farmer accounts.'
+                : 'Sign in as a farmer to manage consent, download your data, request a correction or delete your account.'}
+              <span className="block mt-1 text-carbon-700 font-semibold">
+                {isAuthenticated ? `Signed in as ${user?.name || 'authenticated user'}.` : 'Browsing public transparency view (not signed in).'}
+              </span>
             </div>
           )}
 

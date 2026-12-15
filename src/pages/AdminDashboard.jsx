@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ShieldCheck, RefreshCw, AlertTriangle, Check, X,
   Activity, Database, Satellite, Server, Radio, FileCheck, CheckCircle2
@@ -20,14 +20,18 @@ export default function AdminDashboard() {
   const [actionSuccess, setActionSuccess] = useState('');
   const [busyId, setBusyId] = useState(null);
 
-  const loadAll = async () => {
-    setIsLoading(true);
-    setLoadError('');
+  const fetchDashboard = useCallback(async () => {
     const [sumRes, pendingRes, flaggedRes, gtRes, healthRes, bcHealth] = await Promise.all([
       getOpsSummary(), getFpoPending(), getFpoFlagged(), getGroundTruthEval(), getSystemHealth(), getBlockchainHealth(),
     ]);
+    return { sumRes, pendingRes, flaggedRes, gtRes, healthRes, bcHealth };
+  }, []);
+
+  const applyDashboard = (payload) => {
+    const { sumRes, pendingRes, flaggedRes, gtRes, healthRes, bcHealth } = payload;
     if (sumRes && sumRes.success) {
       setSummary(sumRes);
+      setLoadError('');
     } else {
       setSummary(null);
       setLoadError((sumRes && sumRes.message) || 'Ops summary unavailable');
@@ -42,7 +46,19 @@ export default function AdminDashboard() {
     setIsLoading(false);
   };
 
-  useEffect(() => { loadAll(); }, []);
+  const loadAll = async () => {
+    setIsLoading(true);
+    setLoadError('');
+    applyDashboard(await fetchDashboard());
+  };
+
+  useEffect(() => {
+    let active = true;
+    fetchDashboard().then((payload) => {
+      if (active) applyDashboard(payload);
+    });
+    return () => { active = false; };
+  }, [fetchDashboard]);
 
   const runAction = async (farmId, action) => {
     setBusyId(farmId);
@@ -229,9 +245,9 @@ export default function AdminDashboard() {
                   <Satellite className="w-3.5 h-3.5 text-slate-500" /> Earth Observation (GEE)
                 </span>
                 <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                  (systemHealth?.earth_engine?.ready ?? true) ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                  systemHealth?.earth_engine?.ready ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                 }`}>
-                  {(systemHealth?.earth_engine?.ready ?? true) ? 'Operational' : 'Simulated'}
+                  {systemHealth?.earth_engine?.ready ? 'Operational' : systemHealth ? 'Unavailable / Demo' : 'Checking…'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
@@ -260,8 +276,10 @@ export default function AdminDashboard() {
                 <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <Radio className="w-3.5 h-3.5 text-slate-500" /> Ledger & Blockchain
                 </span>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                  SHA-256 Chain Active
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                  summary ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
+                }`}>
+                  {summary ? 'SHA-256 Chain Active' : 'Checking…'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
@@ -294,7 +312,7 @@ export default function AdminDashboard() {
             <div className="bg-[#F8FAF8] border border-slate-200 rounded-xl p-4 space-y-1">
               <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Calibration Ingested Points</p>
               <p className="text-2xl font-extrabold text-slate-900 font-manrope">
-                {groundTruthEval?.summary?.stock_plausibility?.n ?? groundTruthEval?.summary?.samples_total ?? 287} points
+                {groundTruthEval?.summary?.stock_plausibility?.n ?? groundTruthEval?.summary?.samples_total ?? '—'}
               </p>
               <p className="text-[11px] text-slate-500">SoilGrids v2 SOC reference stock benchmark.</p>
             </div>
@@ -302,7 +320,7 @@ export default function AdminDashboard() {
             <div className="bg-[#F8FAF8] border border-slate-200 rounded-xl p-4 space-y-1">
               <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Claim-over-Stock Median</p>
               <p className="text-2xl font-extrabold text-emerald-800 font-manrope">
-                {groundTruthEval?.summary?.stock_plausibility?.median_claim_over_stock != null ? groundTruthEval.summary.stock_plausibility.median_claim_over_stock : '0.180'}
+                {groundTruthEval?.summary?.stock_plausibility?.median_claim_over_stock != null ? groundTruthEval.summary.stock_plausibility.median_claim_over_stock : '—'}
               </p>
               <p className="text-[11px] text-slate-500">Well below the IPCC 0.50 threshold bound (safe margin).</p>
             </div>
@@ -320,7 +338,7 @@ export default function AdminDashboard() {
 
           <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3.5 text-xs text-slate-700 leading-relaxed">
             <p className="font-semibold text-emerald-950 mb-1">
-              Scientific Calibration Note (FORMULA_VERSION: -r2):
+              Scientific Calibration Note (FORMULA_VERSION: VM0042-r2):
             </p>
             <p className="text-[11px] text-slate-600">
               {groundTruthEval?.summary?.stock_plausibility?.note ||

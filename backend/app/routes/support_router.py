@@ -43,6 +43,20 @@ def _phone(user: dict) -> str:
     return phone
 
 
+def _reporter_key(user: dict) -> str:
+    """Stable owner key for phone profiles and corporate buyer accounts."""
+    if user.get("phone"):
+        return _phone(user)
+    if str(user.get("role") or "").lower() == "buyer" and user.get("c_id") is not None:
+        try:
+            c_id = int(user["c_id"])
+        except (TypeError, ValueError):
+            c_id = 0
+        if c_id > 0:
+            return f"corp:{c_id}"
+    raise HTTPException(status_code=403, detail="A supported account session is required")
+
+
 def _fpo_scope(user: dict) -> tuple[set[str], set[str]]:
     """Resolve one request's member/farm scope for an FPO officer."""
     phone = str((user or {}).get("phone") or "")
@@ -81,8 +95,10 @@ def _fpo_can_access_ticket(ticket: dict, scope: tuple[set[str], set[str]]) -> bo
 @router.post("/tickets")
 def create_ticket(data: SupportTicketCreate, current_user: dict = Depends(get_current_user)):
     """File a support request. The reporter sees it instantly with status Open."""
-    reporter_phone = _phone(current_user)
+    reporter_phone = _reporter_key(current_user)
     if data.farm_id:
+        if reporter_phone.startswith("corp:"):
+            raise HTTPException(status_code=403, detail="Corporate tickets cannot attach farmer farms")
         farm = db.get_farm(data.farm_id)
         if not farm:
             raise HTTPException(status_code=404, detail="Farm not found")
@@ -106,7 +122,7 @@ def my_tickets(
     current_user: dict = Depends(get_current_user),
 ):
     """The caller's own tickets with live status; anonymous callers get 401."""
-    result = tickets.list_for(_phone(current_user), limit=limit)
+    result = tickets.list_for(_reporter_key(current_user), limit=limit)
     return {
         **result,
         "summary": tickets.reporter_summary(result.get("tickets") or []),

@@ -1,21 +1,7 @@
 import { combinedCredits } from '../services/api';
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 function ndviTrendFromFarm(farm) {
-  const ndvi = parseFloat(farm.ndvi) || 0.45;
-  const now = new Date();
-  const currentMonth = now.getMonth();
-  return MONTHS.map((month, i) => {
-    const seasonal = Math.sin((i / 12) * Math.PI * 2) * 0.08;
-    const historical = Math.max(0.2, Math.min(0.95, ndvi + seasonal - 0.04 + (i % 3) * 0.01));
-    const forecastVal = Math.max(0.2, Math.min(0.95, ndvi + seasonal + 0.02));
-    return {
-      month: `${month} ${String(now.getFullYear()).slice(2)}`,
-      historical: i <= currentMonth ? Number(historical.toFixed(2)) : null,
-      forecast: i >= currentMonth ? Number(forecastVal.toFixed(2)) : null,
-    };
-  });
+  return Array.isArray(farm?.ndvi_trend) ? farm.ndvi_trend : [];
 }
 
 /** Map Supabase farm row → DetailedFarmAnalytics UI shape */

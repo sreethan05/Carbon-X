@@ -127,8 +127,9 @@ async function parseResponse(res) {
 
     return {
       success: true,
-      ...data,
+      httpStatus: res.status,
       status: res.status,
+      ...data,
     };
   }
 
@@ -163,10 +164,10 @@ async function request(url, options = {}) {
   return parseResponse(res);
 }
 
-async function post(url, body) {
+async function post(url, body, extraHeaders = {}) {
   return request(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...extraHeaders },
     body: JSON.stringify(body),
   });
 }
@@ -211,6 +212,8 @@ export async function registerUser(payload = {}) {
     role: 'farmer',
     preferred_language: payload.preferred_language || payload.preferredLanguage || 'en',
     otp_verification_token: payload.otp_verification_token || payload.otpVerificationToken || '',
+    ...(payload.mandal ? { mandal: payload.mandal } : {}),
+    ...(payload.id_type ? { id_type: payload.id_type } : {}),
   };
   return post(`${PY}/register`, body);
 }
@@ -756,22 +759,22 @@ export async function parsePahaniDocument(file) {
   });
 }
 
-// ── Blockchain ──
+// ── Blockchain (optional roadmap — write endpoints require server-side BLOCKCHAIN_API_SECRET) ──
 
-export async function mintCredit(payload) {
-  return post(`${BC}/api/credits/mint`, payload);
+export async function mintCredit(payload, internalHeaders = {}) {
+  return post(`${BC}/api/credits/mint`, payload, internalHeaders);
 }
 
-export async function listCredit(tokenId, price) {
-  return post(`${BC}/api/credits/list`, { tokenId, price });
+export async function listCredit(tokenId, price, internalHeaders = {}) {
+  return post(`${BC}/api/credits/list`, { tokenId, price }, internalHeaders);
 }
 
-export async function buyCredit(tokenId, price, buyerPrivateKey) {
-  return post(`${BC}/api/credits/buy`, { tokenId, price, buyerPrivateKey });
+export async function buyCredit(tokenId, price, buyerPrivateKey, internalHeaders = {}) {
+  return post(`${BC}/api/credits/buy`, { tokenId, price, buyerPrivateKey }, internalHeaders);
 }
 
-export async function retireCredit(tokenId, ownerPrivateKey) {
-  return post(`${BC}/api/credits/retire`, { tokenId, ownerPrivateKey });
+export async function retireCredit(tokenId, ownerPrivateKey, internalHeaders = {}) {
+  return post(`${BC}/api/credits/retire`, { tokenId, ownerPrivateKey }, internalHeaders);
 }
 
 export async function getCreditData(tokenId) {

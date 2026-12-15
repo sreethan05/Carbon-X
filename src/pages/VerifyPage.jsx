@@ -4,7 +4,7 @@ import {
   ShieldCheck, Search, Leaf, Car, TreePine, Globe, Loader2,
   AlertTriangle, Copy, CheckCircle2, ExternalLink,
 } from "lucide-react";
-import { getPublicVerification } from "../services/api";
+import { getPublicVerification, PY_API_BASE } from "../services/api";
 
 /** Public certificate verification — trust as marketing. No auth needed. */
 export default function VerifyPage() {
@@ -12,30 +12,32 @@ export default function VerifyPage() {
   const navigate = useNavigate();
   const [searchId, setSearchId] = useState(certId || "");
   const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(!!certId);
+  const [loadedFor, setLoadedFor] = useState(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const loading = Boolean(certId) && loadedFor !== certId;
 
-  const load = async (id) => {
-    if (!id) return;
-    setLoading(true);
-    setError("");
-    try {
-      const data = await getPublicVerification(id);
-      if (data && data.success) {
-        setResult(data);
-      } else {
-        setResult(null);
-        setError((data && data.message) || "Certificate not found");
-      }
-    } catch {
-      setError("Verification service unreachable. Is the backend running?");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { if (certId) load(certId);
+  useEffect(() => {
+    if (!certId) return undefined;
+    let active = true;
+    getPublicVerification(certId)
+      .then((data) => {
+        if (!active) return;
+        if (data && data.success) {
+          setResult(data);
+          setError("");
+        } else {
+          setResult(null);
+          setError((data && data.message) || "Certificate not found");
+        }
+      })
+      .catch(() => {
+        if (active) setError("Verification service unreachable. Is the backend running?");
+      })
+      .finally(() => {
+        if (active) setLoadedFor(certId);
+      });
+    return () => { active = false; };
   }, [certId]);
 
   const submit = (e) => {
@@ -194,7 +196,7 @@ export default function VerifyPage() {
                   </p>
                 </div>
                 <a
-                  href={`/py-api/verify/${result.certificate_id}`}
+                  href={`${PY_API_BASE}/verify/${encodeURIComponent(result.certificate_id)}`}
                   target="_blank" rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 hover:text-emerald-800"
                 >

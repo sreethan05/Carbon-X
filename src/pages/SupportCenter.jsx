@@ -116,7 +116,6 @@ export default function SupportCenter() {
 
   const loadTickets = useCallback(async () => {
     if (!isAuthenticated) {
-      setTickets([]);
       return;
     }
     const res = await getMySupportTickets(50);
@@ -127,7 +126,15 @@ export default function SupportCenter() {
     const log = chatLog.current;
     log?.scrollTo({ top: log.scrollHeight });
   }, [messages]);
-  useEffect(() => { loadTickets(); }, [loadTickets]);
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    let active = true;
+    getMySupportTickets(50).then((res) => {
+      if (active && res?.success) setTickets(res.tickets || []);
+    });
+    return () => { active = false; };
+  }, [isAuthenticated]);
+  const visibleTickets = isAuthenticated ? tickets : [];
 
   const submitTicket = async (e) => {
     e.preventDefault();
@@ -298,13 +305,13 @@ export default function SupportCenter() {
             </form>
 
             <div className="space-y-2">
-              {tickets.length === 0 ? (
+              {visibleTickets.length === 0 ? (
                 <div className="rounded-xl border border-forest-100 bg-surface-sage/30 p-4 text-xs text-carbon-600">
                   No requests yet. Filed requests appear here with their status and the staff resolution.
                 </div>
               ) : (
                 <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                  {tickets.map(t => (
+                  {visibleTickets.map(t => (
                     <div key={t.id} className="rounded-xl border border-forest-100 p-3 space-y-1">
                       <div className="flex items-center gap-2">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${TICKET_STATUS_STYLES[t.status] || 'bg-slate-50 text-slate-700 border-slate-200'}`}>

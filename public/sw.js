@@ -5,12 +5,11 @@
    - API calls (/py-api, /bc-api, JSON data endpoints): strictly network-only.
      NEVER serve stale data for trust, marketplace, farmer, ledger, or financial state.
 */
-const CACHE = "carbonx-shell-v2";
+const CACHE = "carbonx-shell-v3";
 const SHELL = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
-  "/manifest.json",
   "/icon.svg",
   "/icon-192.png",
   "/icon-512.png"
@@ -20,7 +19,16 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      .then((cache) =>
+        Promise.allSettled(
+          SHELL.map((asset) =>
+            fetch(asset, { cache: "no-cache" }).then((res) => {
+              if (res && res.ok) return cache.put(asset, res);
+              return undefined;
+            })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -65,7 +73,10 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match("/index.html"))
+        .catch(async () => {
+          const cached = await caches.match("/index.html");
+          return cached || Response.error();
+        })
     );
     return;
   }
@@ -82,13 +93,15 @@ self.addEventListener("fetch", (event) => {
         caches.match(event.request).then(
           (cached) =>
             cached ||
-            fetch(event.request).then((res) => {
-              if (res.ok) {
-                const copy = res.clone();
-                caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-              }
-              return res;
-            })
+            fetch(event.request)
+              .then((res) => {
+                if (res.ok) {
+                  const copy = res.clone();
+                  caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+                }
+                return res;
+              })
+              .catch(() => cached || Response.error())
         )
       );
     }

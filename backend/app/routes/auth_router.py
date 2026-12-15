@@ -150,6 +150,8 @@ class RegisterModel(BaseModel):
     state: str
     district: str
     village: str
+    mandal: Optional[str] = ""
+    id_type: Optional[str] = ""
     upi: str = ""
     email: Optional[str] = ""
     # Self-registration is farmer-only: privileged roles (fpo/verifier/admin)
@@ -363,14 +365,16 @@ def fpo_login(data: FpoLoginModel):
     sb = db._client()
     if not sb:
         # Demo fallback when database is not configured
-        if reg.lower() in ("fpo-tg-001", "fpo-khammam", "khammam fpo", "fpo001"):
-            demo_phone = "9000000001"
+        from app import sample_data
+        demo_fpo = sample_data.FPOS.get(reg.strip().lower())
+        if demo_fpo:
+            demo_phone = str(demo_fpo["officer_phone"])
             flow = _send_otp_flow(demo_phone)
             masked = demo_phone[:2] + "xxxxxx" + demo_phone[-3:]
             return {
                 "success": True,
                 "message": f"OTP sent to the registered officer's phone ({masked}). Verify it on the farmer login to enter the FPO desk.",
-                "fpo_name": "Khammam Farmer Producer Org",
+                "fpo_name": demo_fpo["name"],
                 "officer_phone_masked": masked,
                 "next": "login",
                 "dev_otp": flow.get("dev_otp"),

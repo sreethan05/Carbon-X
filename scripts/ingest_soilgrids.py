@@ -117,7 +117,25 @@ def fetch_soilgrids_rest(lon, lat, timeout=20):
 
 def get_soilgrids_image(ee):
     """Build a multi-band SoilGrids image with all needed bands."""
-    # Try community dataset first
+    # Try official ISRIC EE assets first (250m SoilGrids v2.0)
+    try:
+        soc_img = ee.Image("projects/soilgrids-isric/soc_mean")
+        soc_0_30 = (
+            soc_img.select("soc_0-5cm_mean").multiply(5.0)
+            .add(soc_img.select("soc_5-15cm_mean").multiply(10.0))
+            .add(soc_img.select("soc_15-30cm_mean").multiply(15.0))
+            .divide(300.0)
+            .rename("soc_mean_gkg")
+        )
+        ocs_0_30 = ee.Image("projects/soilgrids-isric/ocs_mean").select(["ocs_0-30cm_mean"], ["soc_stock_tha"])
+        img = ee.Image.cat([soc_0_30, ocs_0_30])
+        img.bandNames().getInfo()
+        print("Using official ISRIC SoilGrids EE assets (projects/soilgrids-isric)")
+        return img
+    except Exception as e:
+        print(f"Official SoilGrids EE assets not accessible ({e}), trying community dataset...")
+
+    # Try community dataset next
     try:
         img = ee.Image(SOILGRIDS_SOC_CONTENT).select([0], ["soc_mean_gkg"])
         img = img.addBands(ee.Image(SOILGRIDS_SOC_STOCK).select([0], ["soc_stock_tha"]))

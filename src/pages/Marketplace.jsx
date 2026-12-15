@@ -20,17 +20,14 @@ export default function Marketplace() {
   const [checkoutError, setCheckoutError] = useState('');
   const checkoutInFlight = useRef(false);
   const requestSequence = useRef(0);
+  const reloadTimerRef = useRef(null);
 
   const [listings, setListings] = useState([]);
   const [dataSource, setDataSource] = useState('loading');
   const [loadError, setLoadError] = useState('');
   const [validation, setValidation] = useState(null);
 
-  const loadListings = async () => {
-    const requestId = ++requestSequence.current;
-    setDataSource('loading');
-    setLoadError('');
-    const data = await getMarketplaceListings({ limit: 50, status: statusFilter === 'Active' ? 'Active' : 'all' });
+  const applyListingsData = (data, requestId) => {
     if (requestId !== requestSequence.current) return;
     if (!data || !data.success) {
       setListings([]);
@@ -57,7 +54,32 @@ export default function Marketplace() {
     setDataSource(data.source || 'live_db');
   };
 
-  useEffect(() => { loadListings(); }, [statusFilter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadListings = async () => {
+    const requestId = ++requestSequence.current;
+    setDataSource('loading');
+    setLoadError('');
+    const data = await getMarketplaceListings({ limit: 50, status: statusFilter === 'Active' ? 'Active' : 'all' });
+    applyListingsData(data, requestId);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const requestId = ++requestSequence.current;
+    getMarketplaceListings({ limit: 50, status: statusFilter === 'Active' ? 'Active' : 'all' })
+      .then((data) => { if (active) applyListingsData(data, requestId); })
+      .catch(() => {
+        if (active && requestId === requestSequence.current) {
+          setListings([]);
+          setDataSource('error');
+          setLoadError('Marketplace service unreachable. Please retry.');
+        }
+      });
+    return () => { active = false; };
+  }, [statusFilter]);
+
+  useEffect(() => () => {
+    if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+  }, []);
 
   const getQuantity = (id, maxAvailable) => {
     const max = Number.isFinite(Number(maxAvailable)) ? Math.max(0, Number(maxAvailable)) : 999;
@@ -174,7 +196,8 @@ export default function Marketplace() {
             });
             setIsProcessing(false);
             checkoutInFlight.current = false;
-            window.setTimeout(loadListings, 4000);
+            if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+            reloadTimerRef.current = window.setTimeout(loadListings, 4000);
           },
           modal: {
             ondismiss: () => {
@@ -407,7 +430,7 @@ export default function Marketplace() {
                 <article key={item.id} className="field-market-card">
                   <div className="field-market-card-band">
                     <span className="px-2.5 py-1 rounded text-[11px] font-bold bg-white text-emerald-900 border border-emerald-200">
-                      {item.badge || 'UNRATED'}
+                      {item.badge || 'VERIFICATION PENDING'}
                     </span>
                     <span className={`px-2.5 py-1 rounded text-[11px] font-bold ${
                       (item.status || '').toLowerCase() === 'active'

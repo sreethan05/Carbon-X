@@ -20,6 +20,7 @@ _bio_quantiles = {}      # {0.1: model, 0.5: model, 0.9: model}
 _soc_quantiles = {}
 _comparison_models = {}  # {"rf": model, "gb": model, "xgb": model, "lgb": model}
 _feature_scaler = None
+_soc_feature_scaler = None
 _bio_score_scaler = None
 _models_loaded = False
 _serving_enabled = {"biodiversity": False, "soc": False}
@@ -48,13 +49,17 @@ FEATURE_ORDER = [
     "SOILGRIDS_SOC_Q05", "SOILGRIDS_SOC_Q50", "SOILGRIDS_SOC_Q95",
 ]
 
+_bio_feature_cols = list(FEATURE_ORDER)
+_soc_feature_cols = list(FEATURE_ORDER)
+
 _MIN_SPATIAL_CV_R2 = 0.2  # Quality gate threshold
 
 
 def _load_models():
     """Load quantile models and scalers. Returns dict of what loaded successfully."""
-    global _bio_quantiles, _soc_quantiles, _comparison_models, _feature_scaler, _bio_score_scaler
+    global _bio_quantiles, _soc_quantiles, _comparison_models, _feature_scaler, _soc_feature_scaler, _bio_score_scaler
     global _models_loaded, _serving_enabled, _card_features_source
+    global _bio_feature_cols, _soc_feature_cols
     
     if _models_loaded:
         return _serving_enabled
@@ -70,6 +75,14 @@ def _load_models():
             return _serving_enabled
         
         _feature_scaler = joblib.load(scaler_path)
+        _soc_feature_scaler = None
+        soc_scaler_path = os.path.join(BASE_DIR, "ml/models/soc_feature_scaler.pkl")
+        if os.path.exists(soc_scaler_path):
+            try:
+                _soc_feature_scaler = joblib.load(soc_scaler_path)
+            except Exception:
+                _soc_feature_scaler = None
+                logger.warning("SOC feature scaler could not be loaded; SOC serving disabled")
         
         # Load biodiversity quantile models
         bio_loaded = True
@@ -106,9 +119,13 @@ def _load_models():
             mpath = os.path.join(BASE_DIR, f"ml/models/{mfile}")
             if os.path.exists(mpath):
                 try:
-                    _comparison_models[mname] = joblib.load(mpath)
-                except Exception as me:
-                    logger.warning("Could not load comparison model %s: %s", mname, me)
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        _comparison_models[mname] = joblib.load(mpath)
+                except Exception:
+                    # Legacy comparison pickles are optional and may not load
+                    # across sklearn versions. They are not serving artifacts.
+                    pass
         
         # Quality gate: check model card for spatial CV test R², training
         # feature provenance and feature-order compatibility.
@@ -118,13 +135,20 @@ def _load_models():
                 with open(card_path, "r", encoding="utf-8") as fh:
                     card = json.load(fh)
 
-                # Feature order must match serving exactly, otherwise the
-                # scaler/coefs would be applied to misaligned columns.
-                card_features = card.get("feature_cols")
-                features_ok = list(card_features) == FEATURE_ORDER if card_features else False
-                if not features_ok:
+                # Use the trained column order from the model card. Invalid or
+                # absent values fall back to the canonical order and fail the
+                # quality gate instead of being silently padded.
+                bio_card = card.get("biodiversity", {})
+                card_features = bio_card.get("feature_cols") or card.get("feature_cols")
+                bio_features_ok = (
+                    isinstance(card_features, list) and bool(card_features)
+                    and all(isinstance(col, str) and col in FEATURE_ORDER for col in card_features)
+                    and len(set(card_features)) == len(card_features)
+                )
+                _bio_feature_cols = list(card_features) if bio_features_ok else list(FEATURE_ORDER)
+                if not bio_features_ok:
                     logger.warning(
-                        "Model card feature order missing/mismatched vs serving FEATURE_ORDER — refusing to serve")
+                        "Model card feature order missing/mismatched vs supported features — refusing to serve")
 
                 # Models trained on backfilled stand-in features are never
                 # served (provenance honesty).
@@ -139,23 +163,56 @@ def _load_models():
                 # Check biodiversity
                 bio_test_r2 = card.get("biodiversity", {}).get("quantile", {}).get("test", {}).get("r2", -9)
                 _serving_enabled["biodiversity"] = (
-                    bio_loaded and features_ok and provenance_ok
+                    bio_loaded and bio_features_ok and provenance_ok
+                    and bio_test_r2 is not None
                     and float(bio_test_r2) >= _MIN_SPATIAL_CV_R2
                 )
 
-                # Check SOC
-                soc_test_r2 = card.get("soc", {}).get("quantile", {}).get("test", {}).get("r2", -9)
+                # A valid SOC model must declare an exact, unmodified
+                # remote-sensing column contract (26 always-available S2+Terrain+SAR
+                # features or 28 RS+GEDI features). Malformed, duplicate, reordered,
+                # or SoilGrids-containing declarations are rejected verbatim.
+                soc_card = card.get("soc", {})
+                declared_soc = soc_card.get("feature_cols")
+                if (
+                    declared_soc is None
+                    and "feature_cols" not in soc_card
+                    and "feature_cols" not in bio_card
+                ):
+                    declared_soc = card.get("feature_cols")
+                soc_features_ok = (
+                    isinstance(declared_soc, list)
+                    and all(isinstance(col, str) and not col.startswith("SOILGRIDS_") for col in declared_soc)
+                    and (declared_soc == FEATURE_ORDER[:26] or declared_soc == FEATURE_ORDER[:28])
+                )
+                soc_scaler_n = getattr(_soc_feature_scaler, "n_features_in_", None)
+                soc_scaler_names = getattr(_soc_feature_scaler, "feature_names_in_", None)
+                soc_scaler_n_ok = (
+                    soc_scaler_n is None
+                    or not isinstance(soc_scaler_n, (int, np.integer))
+                    or (soc_features_ok and int(soc_scaler_n) == len(declared_soc))
+                )
+                soc_scaler_names_ok = (
+                    soc_scaler_names is None
+                    or not isinstance(soc_scaler_names, (list, tuple, np.ndarray))
+                    or (soc_features_ok and list(soc_scaler_names) == declared_soc)
+                )
+                soc_scaler_ok = _soc_feature_scaler is not None and soc_scaler_n_ok and soc_scaler_names_ok
+                _soc_feature_cols = list(declared_soc) if soc_features_ok else list(FEATURE_ORDER)
+                soc_test_r2 = soc_card.get("quantile", {}).get("test", {}).get("r2", -9)
                 _serving_enabled["soc"] = (
-                    soc_loaded and features_ok and provenance_ok
+                    soc_loaded and soc_scaler_ok
+                    and soc_features_ok and provenance_ok
+                    and soc_test_r2 is not None
                     and float(soc_test_r2) >= _MIN_SPATIAL_CV_R2
                 )
 
                 if not _serving_enabled["biodiversity"]:
                     logger.warning("Biodiversity model below quality gate (spatial CV test R²=%.3f < %.1f)",
-                                   bio_test_r2, _MIN_SPATIAL_CV_R2)
+                                   float(bio_test_r2 if bio_test_r2 is not None else -9.0), _MIN_SPATIAL_CV_R2)
                 if not _serving_enabled["soc"]:
-                    logger.warning("SOC model below quality gate (spatial CV test R²=%.3f < %.1f)",
-                                   soc_test_r2, _MIN_SPATIAL_CV_R2)
+                    logger.warning("SOC model not serving (spatial CV test R²=%.3f, gate=%.1f)",
+                                   float(soc_test_r2 if soc_test_r2 is not None else -9.0), _MIN_SPATIAL_CV_R2)
                     
             except Exception as e:
                 logger.warning("Could not read model card for quality gate: %s", e)
@@ -188,12 +245,12 @@ def predict_biodiversity(ndvi: float, evi: float = None, area_ha: float = 1.0, f
     
     # Try to use real model with real features
     model_ready = _load_models() and _serving_enabled.get("biodiversity", False)
-    real_features = features is not None and all(k in features for k in FEATURE_ORDER[:8])  # At minimum core features
+    real_features = features is not None and all(k in features and features[k] is not None for k in _bio_feature_cols)
     
     if model_ready and real_features:
         try:
             # Build feature vector in correct order
-            vector = [float(features.get(k) if features.get(k) is not None else 0.0) for k in FEATURE_ORDER]
+            vector = [float(features[k]) for k in _bio_feature_cols]
             scaled = _feature_scaler.transform(np.array([vector]))
             
             # Predict quantiles
@@ -245,13 +302,13 @@ def predict_soc(features: dict = None) -> dict:
     Returns:
         Dict with soc_tco2e_ha, p10, p50, p90, ml_source
     """
-    model_ready = _load_models() and _serving_enabled.get("soc", False)
-    real_features = features is not None and all(k in features for k in FEATURE_ORDER)
-    
+    model_ready = _load_models() and _serving_enabled.get("soc", False) and _soc_feature_scaler is not None
+    real_features = features is not None and all(k in features and features[k] is not None for k in _soc_feature_cols)
+
     if model_ready and real_features:
         try:
-            vector = [float(features.get(k) if features.get(k) is not None else 0.0) for k in FEATURE_ORDER]
-            scaled = _feature_scaler.transform(np.array([vector]))
+            vector = [float(features[k]) for k in _soc_feature_cols]
+            scaled = _soc_feature_scaler.transform(np.array([vector]))
             
             preds = {}
             for q in [0.1, 0.5, 0.9]:

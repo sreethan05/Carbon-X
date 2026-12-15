@@ -1,6 +1,13 @@
 const { ethers } = require('ethers');
 
 const API_BASE = 'http://localhost:5000/api/credits';
+const INTERNAL_KEY = process.env.BLOCKCHAIN_API_SECRET || '';
+const writeHeaders = () => {
+  if (!INTERNAL_KEY) {
+    throw new Error('Set BLOCKCHAIN_API_SECRET in environment before invoking write verification routes.');
+  }
+  return { 'Content-Type': 'application/json', 'x-internal-key': INTERNAL_KEY };
+};
 
 const FARMER_ADDRESS = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const FARMER_KEY = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
@@ -35,7 +42,7 @@ async function run() {
 
   const mintRes = await fetch(`${API_BASE}/mint`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: writeHeaders(),
     body: JSON.stringify(mintPayload)
   });
   
@@ -67,7 +74,7 @@ async function run() {
   };
   const listRes = await fetch(`${API_BASE}/list`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: writeHeaders(),
     body: JSON.stringify(listPayload)
   });
   
@@ -97,7 +104,7 @@ async function run() {
   };
   const buyRes = await fetch(`${API_BASE}/buy`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: writeHeaders(),
     body: JSON.stringify(buyPayload)
   });
 
@@ -127,7 +134,7 @@ async function run() {
   await new Promise(res => setTimeout(res, 2000));
   const retireRes = await fetch(`${API_BASE}/retire`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: writeHeaders(),
     body: JSON.stringify(retirePayload)
   });
 

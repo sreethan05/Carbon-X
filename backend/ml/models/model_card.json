@@ -1,5 +1,5 @@
 {
-  "trained_at": "2026-10-17",
+  "trained_at": "2026-12-15",
   "feature_cols": [
     "NDVI",
     "NDWI",
@@ -26,61 +26,158 @@
     "S1_VV",
     "S1_VH",
     "S1_VV_VH_RATIO",
-    "S1_VV_STD",
-    "GEDI_RH98",
-    "GEDI_AGBD",
-    "SOILGRIDS_SOC_MEAN",
-    "SOILGRIDS_SOC_STOCK",
-    "SOILGRIDS_SOC_Q05",
-    "SOILGRIDS_SOC_Q50",
-    "SOILGRIDS_SOC_Q95"
+    "S1_VV_STD"
   ],
-  "features_source": "backfilled",
-  "backfilled_features": {
-    "GEDI_RH98": "NDVI stand-in (no GEDI in CSV)",
-    "GEDI_AGBD": "NDVI stand-in (no GEDI in CSV)",
-    "SOILGRIDS_SOC_MEAN": "NDVI stand-in (no SoilGrids in CSV)",
-    "SOILGRIDS_SOC_STOCK": "linear NDVI stand-in \u2014 input feature only, NEVER usable as a target",
-    "SOILGRIDS_SOC_Q05": "stock-derived stand-in (no SoilGrids quantiles in CSV)",
-    "SOILGRIDS_SOC_Q50": "stock-derived stand-in (no SoilGrids quantiles in CSV)",
-    "SOILGRIDS_SOC_Q95": "stock-derived stand-in (no SoilGrids quantiles in CSV)"
-  },
+  "features_source": "extracted",
+  "backfilled_features": {},
   "gate": {
     "min_spatial_cv_r2": 0.2,
     "requires_features_source": "extracted"
   },
   "biodiversity": {
+    "model_family": "linear_quantile",
+    "feature_cols": [
+      "NDVI",
+      "NDWI",
+      "SAVI",
+      "B4",
+      "B8",
+      "B11",
+      "NDVI_STD",
+      "B8_VAR",
+      "NDRE",
+      "IRECI",
+      "CIre",
+      "KHARIF_NDVI",
+      "RABI_NDVI",
+      "SEASONAL_CONTRAST",
+      "NDVI_RANGE",
+      "NDVI_AMPLITUDE",
+      "NDVI_INTEGRAL",
+      "SOS_DOY",
+      "EOS_DOY",
+      "ELEVATION",
+      "SLOPE",
+      "ASPECT",
+      "S1_VV",
+      "S1_VH",
+      "S1_VV_VH_RATIO",
+      "S1_VV_STD"
+    ],
+    "val": {
+      "r2": -0.015872560619708098,
+      "mae": 0.435188418929611,
+      "coverage": 0.9866666666666667,
+      "width": 2.1972245773362187
+    },
+    "test": {
+      "r2": -0.051503794428823024,
+      "mae": 0.5340238851118126,
+      "coverage": 0.9495798319327731,
+      "width": 2.1972245773362187
+    },
+    "n_train": 289,
+    "n_val": 75,
+    "n_test": 119,
     "quantile": {
       "val": {
-        "r2": NaN,
-        "mae": 1.4969826542913605,
-        "coverage": 0.0,
-        "width": 1.4187691771877635
+        "r2": -0.015872560619708098,
+        "mae": 0.435188418929611,
+        "coverage": 0.9866666666666667,
+        "width": 2.1972245773362187
       },
       "test": {
-        "r2": -2.327965239538144,
-        "mae": 0.8354218728855612,
-        "coverage": 0.5,
-        "width": 1.5714029167860044
+        "r2": -0.051503794428823024,
+        "mae": 0.5340238851118126,
+        "coverage": 0.9495798319327731,
+        "width": 2.1972245773362187
       },
-      "n_train": 13,
-      "n_val": 1,
-      "n_test": 2
+      "n_train": 289,
+      "n_val": 75,
+      "n_test": 119
     },
     "comparison": {
       "rf": {
-        "val_r2": NaN,
-        "val_mae": 1.1486527031239067
+        "val_r2": -0.5128780094125467,
+        "val_mae": 0.524625680289714
       },
       "gb": {
-        "val_r2": NaN,
-        "val_mae": 1.0791297389658017
+        "val_r2": -0.3758990819727097,
+        "val_mae": 0.5030068043551293
       }
     }
   },
   "soc": {
-    "status": "not_trained",
-    "reason": "real SoilGrids SOC stock absent from the features CSV; rebuilding the target from NDVI would be circular. Run scripts/ingest_soilgrids.py and a real feature extraction before training SOC.",
-    "removed_stale_artifacts": []
+    "model_family": "gbr_quantile",
+    "feature_cols": [
+      "NDVI",
+      "NDWI",
+      "SAVI",
+      "B4",
+      "B8",
+      "B11",
+      "NDVI_STD",
+      "B8_VAR",
+      "NDRE",
+      "IRECI",
+      "CIre",
+      "KHARIF_NDVI",
+      "RABI_NDVI",
+      "SEASONAL_CONTRAST",
+      "NDVI_RANGE",
+      "NDVI_AMPLITUDE",
+      "NDVI_INTEGRAL",
+      "SOS_DOY",
+      "EOS_DOY",
+      "ELEVATION",
+      "SLOPE",
+      "ASPECT",
+      "S1_VV",
+      "S1_VH",
+      "S1_VV_VH_RATIO",
+      "S1_VV_STD"
+    ],
+    "val": {
+      "r2": 0.7592689919779828,
+      "mae": 19.264987550877496,
+      "coverage": 0.5466666666666666,
+      "width": 44.70473217763193
+    },
+    "test": {
+      "r2": 0.7980312425611744,
+      "mae": 13.879233464754316,
+      "coverage": 0.7203389830508474,
+      "width": 41.44816116077563
+    },
+    "n_train": 280,
+    "n_val": 75,
+    "n_test": 118,
+    "quantile": {
+      "val": {
+        "r2": 0.7592689919779828,
+        "mae": 19.264987550877496,
+        "coverage": 0.5466666666666666,
+        "width": 44.70473217763193
+      },
+      "test": {
+        "r2": 0.7980312425611744,
+        "mae": 13.879233464754316,
+        "coverage": 0.7203389830508474,
+        "width": 41.44816116077563
+      },
+      "n_train": 280,
+      "n_val": 75,
+      "n_test": 118
+    },
+    "comparison": {
+      "rf": {
+        "val_r2": 0.7389894525572966,
+        "val_mae": 18.877940122313092
+      },
+      "gb": {
+        "val_r2": 0.764647069264471,
+        "val_mae": 18.145369747319535
+      }
+    }
   }
 }

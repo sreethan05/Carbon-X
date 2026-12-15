@@ -48,7 +48,7 @@ const ROLE_NAV = {
 
 const VISITOR_NAV = [
   { name: 'Marketplace', key: 'marketplaceTitle', path: '/marketplace', icon: ShoppingCart },
-  { name: 'Verify a certificate', path: '/verify', icon: ShieldCheck },
+  { name: 'Verify a certificate', key: 'verifyCert', path: '/verify', icon: ShieldCheck },
   { name: 'Trust & Privacy', key: 'trustPrivacy', path: '/trust', icon: Compass },
   { name: 'Support', key: 'support', path: '/support', icon: ClipboardList },
 ];
@@ -57,7 +57,7 @@ const ROLE_LABELS = { farmer: 'Farmer', fpo: 'FPO', buyer: 'Corporate buyer', ve
 const SHORT_NAV_LABELS = {
   dashboard: 'Home', landVerification: 'Verify', carbonPassport: 'Passport',
   marketplaceTitle: 'Market', walletLedger: 'Wallet', esgDashboard: 'Desk',
-  bulkAutoMatch: 'Bulk', trustPrivacy: 'Trust', fpoDashboard: 'Home', creditPooling: 'Pooling',
+  bulkAutoMatch: 'Bulk', trustPrivacy: 'Trust', verifyCert: 'Verify', fpoDashboard: 'Home', creditPooling: 'Pooling',
 };
 const STANDALONE = new Set([
   '/', '/role-selection', '/farmer/register', '/farmer-register', '/farmer/login',

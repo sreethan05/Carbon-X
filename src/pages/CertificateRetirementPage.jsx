@@ -399,8 +399,10 @@ export default function CertificateRetirementPage() {
                       <span>{isRetiring ? 'Retiring…' : 'Permanently Retire Credits'}</span>
                     </button>
                   ) : (
-                    <div className="w-full py-2.5 bg-slate-100 text-slate-500 rounded-lg text-xs font-bold text-center">
-                      Certificate Locked & Retired
+                    <div className="w-full py-2.5 bg-slate-100 text-slate-600 rounded-lg text-xs font-bold text-center">
+                      {status === 'RETIRED'
+                        ? 'Certificate Locked & Retired'
+                        : `Retirement Unavailable (${status})`}
                     </div>
                   )}
                 </div>

@@ -98,10 +98,8 @@ SOILGRIDS_BULK_DENSITY = 1.3  # g/cm³ — documented approximation (ingest scri
 SOILGRIDS_DGKG_TO_GKG = 10.0
 # stock t C/ha = content g/kg × BD × depth(30cm) / 10
 SOILGRIDS_STOCK_FACTOR = SOILGRIDS_BULK_DENSITY * 30.0 / 10.0  # = 3.9
-# Probe points used once per run to decide whether the ISRIC REST service is
-# actually serving data (it returned HTTP 200 with null values for every
-# Indian point on 2026-10-17 while serving e.g. the Netherlands).
-SOILGRIDS_PROBE_POINTS = ((78.5, 17.4), (77.3, 8.14), (88.4, 22.6))
+# Rural agricultural/forest probe points (SoilGrids v2 masks dense urban cores)
+SOILGRIDS_PROBE_POINTS = ((80.38, 17.01), (79.27, 17.05), (76.25, 11.65))
 
 _SOILGRIDS_EE_BANDS = {
     "soc_mean_gkg": "SOILGRIDS_SOC_MEAN",
@@ -142,18 +140,34 @@ def _mean_reduce(image, geometry, scale, attempts=2, retry_sleep=5):
 # ─── SoilGrids ───
 
 def get_soilgrids_image():
-    """EE SoilGrids multi-band image, or None when the assets are unreachable.
-
-    Both the community assets referenced by scripts/ingest_soilgrids.py and
-    the standard ISRIC assets returned 404 on 2026-10-17; keep the attempt so
-    a future retrain picks them up if ISRIC restores them.
-    """
+    """EE SoilGrids multi-band image, or None when the assets are unreachable."""
     global _soilgrids_image, _soilgrids_image_checked
     if _soilgrids_image_checked:
         return _soilgrids_image
     _soilgrids_image_checked = True
 
-    try:  # community dataset first (same paths as ingest_soilgrids.py)
+    try:  # official ISRIC EE catalog assets (250m SoilGrids v2.0)
+        soc_img = ee.Image("projects/soilgrids-isric/soc_mean")
+        soc_0_30 = (
+            soc_img.select("soc_0-5cm_mean").multiply(5.0)
+            .add(soc_img.select("soc_5-15cm_mean").multiply(10.0))
+            .add(soc_img.select("soc_15-30cm_mean").multiply(15.0))
+            .divide(30.0 * SOILGRIDS_DGKG_TO_GKG)
+            .rename("soc_mean_gkg")
+        )
+        ocs_0_30 = (
+            ee.Image("projects/soilgrids-isric/ocs_mean")
+            .select(["ocs_0-30cm_mean"], ["soc_stock_tha"])
+        )
+        img = ee.Image.cat([soc_0_30, ocs_0_30])
+        img.bandNames().getInfo()
+        print("SoilGrids: using official EE assets (projects/soilgrids-isric)")
+        _soilgrids_image = img
+        return img
+    except Exception:
+        pass
+
+    try:  # community dataset fallback
         img = ee.Image("projects/soilgrids/isric/soilgrids_v2/soc_0-30cm_mean").select([0], ["soc_mean_gkg"])
         img = img.addBands(ee.Image("projects/soilgrids/isric/soilgrids_v2/soc_0-30cm_stock").select([0], ["soc_stock_tha"]))
         img = img.addBands(ee.Image("projects/soilgrids/isric/soilgrids_v2/soc_0-30cm_Q0.05").select([0], ["soc_q05_gkg"]))
@@ -166,7 +180,7 @@ def get_soilgrids_image():
     except Exception:
         pass
 
-    try:  # standard ISRIC assets fallback
+    try:  # legacy standard ISRIC assets fallback
         img = ee.Image("ISRIC/SoilGrids2_0/SOC/mean_0-30cm").select("b1").rename("soc_mean_gkg")
         img = img.addBands(ee.Image("ISRIC/SoilGrids2_0/SOC_STOCK/mean_0-30cm").select("b1").rename("soc_stock_tha"))
         img = img.addBands(ee.Image("ISRIC/SoilGrids2_0/SOC/quantile_0.05_0-30cm").select("b1").rename("soc_q05_gkg"))
@@ -177,7 +191,7 @@ def get_soilgrids_image():
         _soilgrids_image = img
         return img
     except Exception:
-        print("SoilGrids: EE assets unavailable (404) — REST fallback only")
+        print("SoilGrids: EE assets unavailable — REST fallback only")
         _soilgrids_image = None
         return None
 
@@ -304,14 +318,12 @@ def compute_phenology_metrics(s2_collection):
     ])
 
 
-def _extract_s2(pt, feats):
-    """Sentinel-2 features (core indices, red-edge, seasonal, phenology)."""
+def _build_s2_images(pt):
+    """Build Sentinel-2 base, Kharif, and Rabi EE images/collections (zero .getInfo calls)."""
     s2_col = (ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
               .filterBounds(pt)
               .filterDate(S2_START, S2_END)
               .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", CLOUD_MAX)))
-    # No early size check: an empty/short collection raises inside the reduce
-    # and the group handler leaves S2 features None (logged by get_features).
 
     s2_median = s2_col.median()
     B4 = s2_median.select("B4")
@@ -334,133 +346,116 @@ def _extract_s2(pt, feats):
     ndvi_std = ndvi_col.reduce(ee.Reducer.stdDev()).rename("NDVI_STD")
     b8_var = s2_col.map(lambda i: i.select("B8")).reduce(ee.Reducer.variance()).rename("B8_VAR")
     ndvi_range = ndvi_col.max().subtract(ndvi_col.min()).rename("NDVI_RANGE")
+    pheno_img = compute_phenology_metrics(s2_col)
 
-    bands = [ndvi, ndwi, savi, B4.rename("B4"), B8.rename("B8"),
-             s2_median.select("B11").rename("B11"), ndvi_std, b8_var,
-             ndre, ireci, cire]
+    base_s2 = ee.Image.cat([
+        ndvi, ndwi, savi, B4.rename("B4"), B8.rename("B8"),
+        s2_median.select("B11").rename("B11"), ndvi_std, b8_var,
+        ndre, ireci, cire, ndvi_range,
+        pheno_img.select("NDVI_AMPLITUDE"),
+        pheno_img.select("NDVI_INTEGRAL"),
+        pheno_img.select("SOS_DOY"),
+        pheno_img.select("EOS_DOY"),
+    ])
 
-    # Seasonal: kharif (Jun-Oct 2023) and rabi (Nov 2023 - Mar 2024).
     kharif_col = s2_col.filterDate(KHARIF_START, KHARIF_END)
-    if kharif_col.size().getInfo() > 0:
-        kharif_ndvi = (kharif_col.map(lambda i: i.normalizedDifference(["B8", "B4"]))
-                       .mean().rename("KHARIF_NDVI"))
-        bands.append(kharif_ndvi)
-    else:
-        kharif_ndvi = None
-
+    kharif_img = kharif_col.map(lambda i: i.normalizedDifference(["B8", "B4"])).mean().rename("KHARIF_NDVI")
     rabi_col = (ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
                 .filterBounds(pt)
                 .filterDate(RABI_START, RABI_END)
                 .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", CLOUD_MAX)))
-    if rabi_col.size().getInfo() > 0:
-        rabi_ndvi = (rabi_col.map(lambda i: i.normalizedDifference(["B8", "B4"]))
-                     .mean().rename("RABI_NDVI"))
-        bands.append(rabi_ndvi)
-    else:
-        rabi_ndvi = None
-
-    if kharif_ndvi is not None and rabi_ndvi is not None:
-        bands.append(kharif_ndvi.subtract(rabi_ndvi).rename("SEASONAL_CONTRAST"))
-
-    bands.append(ndvi_range)
-    pheno_img = compute_phenology_metrics(s2_col)
-    bands.extend([pheno_img.select(name) for name in
-                  ("NDVI_AMPLITUDE", "NDVI_INTEGRAL", "SOS_DOY", "EOS_DOY")])
-
-    values = _mean_reduce(ee.Image.cat(bands), pt, 10)
-    for key, value in (values or {}).items():
-        if key in feats and value is not None:
-            feats[key] = float(value)
+    rabi_img = rabi_col.map(lambda i: i.normalizedDifference(["B8", "B4"])).mean().rename("RABI_NDVI")
+    return s2_col, base_s2, kharif_col, kharif_img, rabi_col, rabi_img
 
 
-def _extract_terrain(pt, feats):
-    """SRTM terrain features."""
+def _build_terrain_image():
     dem = ee.Image("USGS/SRTMGL1_003")
-    stack = ee.Image.cat([
+    return ee.Image.cat([
         dem.select("elevation").rename("ELEVATION"),
         ee.Terrain.slope(dem).rename("SLOPE"),
         ee.Terrain.aspect(dem).rename("ASPECT"),
     ])
-    for key, value in (_mean_reduce(stack, pt, 30) or {}).items():
-        if key in feats and value is not None:
-            feats[key] = float(value)
 
 
-def _extract_sar(pt, feats):
-    """Sentinel-1 GRD features (2023 IW, VV+VH)."""
+def _build_sar(pt):
     s1_col = (ee.ImageCollection("COPERNICUS/S1_GRD")
               .filterBounds(pt)
               .filterDate(S1_START, S1_END)
               .filter(ee.Filter.eq("instrumentMode", "IW"))
               .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VV"))
               .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VH")))
-    if s1_col.size().getInfo() == 0:
-        print("  [extract] no Sentinel-1 images — SAR features left None")
-        return
     s1_median = s1_col.median()
     vv = s1_median.select("VV").rename("S1_VV")
     vh = s1_median.select("VH").rename("S1_VH")
-    stack = ee.Image.cat([
+    sar_img = ee.Image.cat([
         vv, vh,
         vv.divide(vh).rename("S1_VV_VH_RATIO"),
         s1_col.select("VV").reduce(ee.Reducer.stdDev()).rename("S1_VV_STD"),
     ])
-    for key, value in (_mean_reduce(stack, pt, 10) or {}).items():
-        if key in feats and value is not None:
-            feats[key] = float(value)
+    return s1_col, sar_img
 
 
-def _extract_gedi(pt, feats):
-    """GEDI canopy height (L2A) and AGBD (L4A) — sparse; None where no shots."""
+def _eval_ee_payload(pt):
+    """Evaluate all Earth Engine feature groups for one geometry in one RPC."""
+    s2_col, base_s2, kharif_col, kharif_img, rabi_col, rabi_img = _build_s2_images(pt)
+    terrain_img = _build_terrain_image()
+    s1_col, sar_img = _build_sar(pt)
     l2a_col = (ee.ImageCollection("LARSE/GEDI/GEDI02_A_002_MONTHLY")
                .filterBounds(pt).filterDate(GEDI_START, GEDI_END))
     l4a_col = (ee.ImageCollection("LARSE/GEDI/GEDI04_A_002_MONTHLY")
                .filterBounds(pt).filterDate(GEDI_START, GEDI_END))
+    sg_img = get_soilgrids_image()
 
-    bands = []
-    if l2a_col.size().getInfo() > 0:
-        bands.append(l2a_col.select("rh98").median().rename("GEDI_RH98"))
-    if l4a_col.size().getInfo() > 0:
-        bands.append(l4a_col.select("agbd").median().rename("GEDI_AGBD"))
-    if not bands:
-        return  # no GEDI shots over this cell — both stay None
-    try:
-        values = _mean_reduce(ee.Image.cat(bands), pt, 25)
-        for key, value in (values or {}).items():
-            if key in feats and value is not None:
-                feats[key] = float(value)
-    except Exception as e:  # noqa: BLE001 — GEDI gaps are expected
-        print(f"  [extract] GEDI reduce failed: {type(e).__name__}")
+    empty = ee.Dictionary({})
+    payload_dict = {
+        "s2": ee.Algorithms.If(
+            s2_col.size().gt(0),
+            base_s2.reduceRegion(ee.Reducer.mean(), pt, 10, maxPixels=1e9),
+            empty,
+        ),
+        "kharif": ee.Algorithms.If(
+            kharif_col.size().gt(0),
+            kharif_img.reduceRegion(ee.Reducer.mean(), pt, 10, maxPixels=1e9),
+            empty,
+        ),
+        "rabi": ee.Algorithms.If(
+            rabi_col.size().gt(0),
+            rabi_img.reduceRegion(ee.Reducer.mean(), pt, 10, maxPixels=1e9),
+            empty,
+        ),
+        "terrain": terrain_img.reduceRegion(ee.Reducer.mean(), pt, 30, maxPixels=1e9),
+        "sar": ee.Algorithms.If(
+            s1_col.size().gt(0),
+            sar_img.reduceRegion(ee.Reducer.mean(), pt, 10, maxPixels=1e9),
+            empty,
+        ),
+        "gedi_l2a": ee.Algorithms.If(
+            l2a_col.size().gt(0),
+            l2a_col.select(["rh98"]).median().rename(["GEDI_RH98"]).reduceRegion(
+                ee.Reducer.mean(), pt, 25, maxPixels=1e9
+            ),
+            empty,
+        ),
+        "gedi_l4a": ee.Algorithms.If(
+            l4a_col.size().gt(0),
+            l4a_col.select(["agbd"]).median().rename(["GEDI_AGBD"]).reduceRegion(
+                ee.Reducer.mean(), pt, 25, maxPixels=1e9
+            ),
+            empty,
+        ),
+    }
+    if sg_img is not None:
+        payload_dict["sg"] = sg_img.reduceRegion(ee.Reducer.mean(), pt, 250, maxPixels=1e9)
 
-
-def _extract_soilgrids(lon, lat, pt, feats):
-    """SoilGrids SOC features (EE assets first, REST fallback) + REST target."""
-    sg_values = None
-    image = get_soilgrids_image()
-    if image is not None:
+    last = None
+    for attempt in range(2):
         try:
-            sg_values = _mean_reduce(image, pt, 250)
-        except Exception as e:  # noqa: BLE001 — real data or None
-            print(f"  [extract] SoilGrids EE reduce failed: {type(e).__name__}")
-
-    if sg_values:
-        for band, feature in _SOILGRIDS_EE_BANDS.items():
-            value = sg_values.get(band)
-            if value is not None:
-                feats[feature] = float(value)
-
-    if soilgrids_rest_available():
-        rest = fetch_soilgrids_rest(lon, lat)
-        if rest:
-            if not sg_values:  # EE assets dead → REST is the feature source
-                feats["SOILGRIDS_SOC_MEAN"] = rest["soc_mean_gkg"]
-                feats["SOILGRIDS_SOC_STOCK"] = rest["soc_stock_tha"]
-                feats["SOILGRIDS_SOC_Q05"] = rest["soc_q05_gkg"]
-                feats["SOILGRIDS_SOC_Q50"] = rest["soc_q50_gkg"]
-                feats["SOILGRIDS_SOC_Q95"] = rest["soc_q95_gkg"]
-            # The REST 0-30 cm stock is the explicit SOC target basis —
-            # recorded even when the EE features worked (different product).
-            feats[SOILGRIDS_TARGET_COL] = rest["soc_stock_tha"]
+            return ee.Dictionary(payload_dict).getInfo() or {}
+        except Exception as e:  # noqa: BLE001 — retried once
+            last = e
+            if attempt == 0:
+                time.sleep(3)
+    raise last
 
 
 def get_features(lat, lon, buffer=1500):
@@ -468,25 +463,52 @@ def get_features(lat, lon, buffer=1500):
 
     Returns a dict with every FEATURE_ORDER key plus SOILGRIDS_TARGET_COL;
     values that genuinely could not be extracted from a real source stay
-    None. Feature groups that fail are logged and left None — a group
-    failure never fabricates a value.
+    None. Group failures are logged cleanly — never fabricated.
     """
     pt = ee.Geometry.Point([lon, lat]).buffer(buffer)
     feats = {key: None for key in FEATURE_ORDER}
     feats[SOILGRIDS_TARGET_COL] = None
 
-    for name, fn in (
-        ("S2", lambda: _extract_s2(pt, feats)),
-        ("terrain", lambda: _extract_terrain(pt, feats)),
-        ("SAR", lambda: _extract_sar(pt, feats)),
-        ("GEDI", lambda: _extract_gedi(pt, feats)),
-        ("SoilGrids", lambda: _extract_soilgrids(lon, lat, pt, feats)),
-    ):
-        try:
-            fn()
-        except Exception as e:  # noqa: BLE001 — group stays None
-            print(f"  [extract] {name} group failed at ({lat},{lon}): "
-                  f"{type(e).__name__}: {str(e)[:160]}")
+    try:
+        payload = _eval_ee_payload(pt)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [extract] EE group failed at ({lat},{lon}): "
+              f"{type(e).__name__}: {str(e)[:160]}")
+        payload = {}
+
+    for section in ("s2", "kharif", "rabi", "terrain", "sar", "gedi_l2a", "gedi_l4a"):
+        sec_vals = payload.get(section) or {}
+        for key, value in sec_vals.items():
+            if key in feats and value is not None:
+                feats[key] = float(value)
+
+    if feats["KHARIF_NDVI"] is not None and feats["RABI_NDVI"] is not None:
+        feats["SEASONAL_CONTRAST"] = float(feats["KHARIF_NDVI"] - feats["RABI_NDVI"])
+
+    sg_values = payload.get("sg") or {}
+    if sg_values:
+        for band, feature in _SOILGRIDS_EE_BANDS.items():
+            value = sg_values.get(band)
+            if value is not None:
+                feats[feature] = float(value)
+        if feats[SOILGRIDS_TARGET_COL] is None and sg_values.get("soc_stock_tha") is not None:
+            feats[SOILGRIDS_TARGET_COL] = float(sg_values["soc_stock_tha"])
+
+    if soilgrids_rest_available():
+        rest = fetch_soilgrids_rest(lon, lat)
+        if rest:
+            if feats["SOILGRIDS_SOC_MEAN"] is None:
+                feats["SOILGRIDS_SOC_MEAN"] = rest["soc_mean_gkg"]
+            if feats["SOILGRIDS_SOC_STOCK"] is None:
+                feats["SOILGRIDS_SOC_STOCK"] = rest["soc_stock_tha"]
+            if feats["SOILGRIDS_SOC_Q05"] is None:
+                feats["SOILGRIDS_SOC_Q05"] = rest["soc_q05_gkg"]
+            if feats["SOILGRIDS_SOC_Q50"] is None:
+                feats["SOILGRIDS_SOC_Q50"] = rest["soc_q50_gkg"]
+            if feats["SOILGRIDS_SOC_Q95"] is None:
+                feats["SOILGRIDS_SOC_Q95"] = rest["soc_q95_gkg"]
+            if rest.get("soc_stock_tha") is not None:
+                feats[SOILGRIDS_TARGET_COL] = rest["soc_stock_tha"]
     return feats
 
 

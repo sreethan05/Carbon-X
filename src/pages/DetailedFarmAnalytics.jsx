@@ -28,10 +28,45 @@ import {
   PY_API_BASE,
 } from '../services/api';
 
+const EVIDENCE_PLACEHOLDER_SVG =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 24 24' fill='none' stroke='%23059669' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z'/><circle cx='12' cy='13' r='3'/></svg>";
+
+function EvidencePhotoThumb({ url }) {
+  const [src, setSrc] = useState(EVIDENCE_PLACEHOLDER_SVG);
+
+  useEffect(() => {
+    if (!url) return undefined;
+    let active = true;
+    let objectUrl = null;
+    const token = typeof window !== 'undefined' ? window.localStorage.getItem('carbonx_token') : null;
+    const headers = token && token !== 'null' && token !== 'undefined' ? { Authorization: `Bearer ${token}` } : {};
+    fetch(url, { headers })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!active || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => { /* keep placeholder icon when photo cannot be loaded */ });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url]);
+
+  return (
+    <img
+      src={src}
+      alt="Practice photo"
+      className="w-14 h-14 object-cover rounded-lg border border-forest-100 shrink-0 bg-surface-sage"
+    />
+  );
+}
+
 export default function DetailedFarmAnalytics() {
   const navigate = useNavigate();
   const { farmId: routeFarmId } = useParams();
-  const { farms } = useAuth();
+  const { farms, loading: authLoading } = useAuth();
 
   const [passport, setPassport] = useState(null);
   const [trendData, setTrendData] = useState([]);
@@ -53,9 +88,8 @@ export default function DetailedFarmAnalytics() {
   const [geotagStatus, setGeotagStatus] = useState(null);
   const [fetchingGps, setFetchingGps] = useState(false);
 
-  // Resolve which farm we're looking at: route param first, else the first real
-  // farm, else the backend's demo passport (works with the database offline).
-  const farmId = routeFarmId || (farms && farms[0] && farms[0].id) || 'demo';
+  // Wait until AuthContext finishes hydrating before falling back to demo
+  const farmId = routeFarmId || (farms && farms[0] && farms[0].id) || (authLoading ? '' : 'demo');
 
   const reloadEvidenceAndPassport = async () => {
     if (!farmId) return;
@@ -69,9 +103,8 @@ export default function DetailedFarmAnalytics() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setLoading(true);
-      setLoadError('');
       if (!farmId) {
+        if (authLoading) return;
         setLoadError('No farm enrolled yet. Complete the parcel enrollment flow first.');
         setLoading(false);
         return;
@@ -111,7 +144,7 @@ export default function DetailedFarmAnalytics() {
       }
     })();
     return () => { cancelled = true; };
-  }, [farmId]);
+  }, [farmId, authLoading]);
 
   // Live ledger: WebSocket push when available, 15s polling as fallback —
   // a sale/split/retire lands on the farmer's screen without a refresh.
@@ -179,10 +212,15 @@ export default function DetailedFarmAnalytics() {
         try {
           const data = JSON.parse(msg.data);
           if (data.type === 'snapshot') {
-            const eventList = Array.isArray(data.events) ? data.events : [];
+            const eventList = Array.isArray(data.history)
+              ? data.history
+              : Array.isArray(data.events)
+              ? data.events
+              : [];
+            const eventCount = eventList.length || (typeof data.events === 'number' ? data.events : 0);
             mergeChain({
-              events: eventList.length,
-              verified: data.verified ?? (eventList.length > 0),
+              events: eventCount,
+              verified: data.verified ?? (eventCount > 0),
               tail_hash: data.tail_hash || (eventList.length ? eventList[eventList.length - 1]?.hash : undefined),
               types: data.types || eventList.map((e) => e.type),
             });
@@ -840,15 +878,7 @@ export default function DetailedFarmAnalytics() {
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {(evidenceData.photos || []).map((p, idx) => (
                   <div key={p.id || p.sha256 || idx} className="bg-white border border-forest-100 rounded-xl p-3 flex gap-3 items-center">
-                    <img
-                      src={getEvidencePhotoUrl(farmId, p.sha256)}
-                      alt="Practice photo"
-                      className="w-14 h-14 object-cover rounded-lg border border-forest-100 shrink-0 bg-surface-sage"
-                      onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 24 24' fill='none' stroke='%23059669' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z'/><circle cx='12' cy='13' r='3'/></svg>";
-                      }}
-                    />
+                    <EvidencePhotoThumb url={getEvidencePhotoUrl(farmId, p.sha256)} />
                     <div className="min-w-0 space-y-0.5">
                       <span className="text-[10px] font-mono font-bold text-agriText-muted block truncate">
                         {p.sha256 ? `${p.sha256.slice(0, 8)}…` : 'Photo'}

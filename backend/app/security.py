@@ -6,7 +6,8 @@ from app import redis_store
 from app import supabase_db
 import bcrypt
 import logging
-from jose import jwt, JWTError
+import jwt
+from jwt import InvalidTokenError
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, Header, HTTPException
 from typing import Optional
@@ -86,7 +87,9 @@ def decode_token(token: str) -> Optional[dict]:
         return None
     try:
         return jwt.decode(token, _get_secret_key(), algorithms=[ALGORITHM])
-    except (JWTError, Exception):
+    except InvalidTokenError:
+        return None
+    except Exception:
         return None
 
 

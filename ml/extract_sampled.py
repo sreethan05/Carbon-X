@@ -2,7 +2,7 @@
 
 Samples GBIF richness cells evenly across species-count strata (so the model
 sees the full richness spectrum), extracts the full 33-feature serving
-contract (``src/extract_features.py``) and checkpoints progress every 25
+contract (``ml/extract_features.py``) and checkpoints progress every 25
 cells. Resume-safe: coordinates already present in the checkpoint are
 skipped, so the runner can be restarted after a crash or a timebox stop.
 
@@ -34,15 +34,26 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from extract_features import (
-    DATA_DIR,
-    EXTRACTION_VERSION,
-    FEATURE_ORDER,
-    SOILGRIDS_TARGET_COL,
-    get_features,
-    init_ee,
-    soilgrids_rest_available,
-)
+try:
+    from extract_features import (
+        DATA_DIR,
+        EXTRACTION_VERSION,
+        FEATURE_ORDER,
+        SOILGRIDS_TARGET_COL,
+        get_features,
+        init_ee,
+        soilgrids_rest_available,
+    )
+except ImportError:
+    from ml.extract_features import (
+        DATA_DIR,
+        EXTRACTION_VERSION,
+        FEATURE_ORDER,
+        SOILGRIDS_TARGET_COL,
+        get_features,
+        init_ee,
+        soilgrids_rest_available,
+    )
 
 MAX_CELLS = int(sys.argv[1]) if len(sys.argv) > 1 else 600
 STRATA = 8  # species-count quantiles

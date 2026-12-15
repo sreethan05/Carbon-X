@@ -54,8 +54,10 @@ export default function SatellitePreview() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [mrvLocked, setMrvLocked] = useState(false);
+  const [attemptSeq, setAttemptSeq] = useState(0);
+  const [saveWarning, setSaveWarning] = useState('');
   const [activeOverlay, setActiveOverlay] = useState('ndvi'); // 'ndvi' | 'rgb'
-  const startedRef = useRef(false);
+  const runTokenRef = useRef(0);
 
   const parcel = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('carbonx_farm_parcel') || 'null'); } catch { return null; }
@@ -67,14 +69,17 @@ export default function SatellitePreview() {
 
   const parcelPoints = useMemo(() => geojsonToLatLngs(parcel?.geojson), [parcel?.geojson]);
 
-  useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
+  const missingParcelError = !parcel || !parcel.geojson
+    ? 'No farm boundary found. Please draw your parcel on the map first.'
+    : '';
+  const visibleError = error || missingParcelError;
 
+  useEffect(() => {
     if (!parcel || !parcel.geojson) {
-      setError('No farm boundary found. Please draw your parcel on the map first.');
-      return;
+      return undefined;
     }
+    let cancelled = false;
+    const myRun = ++runTokenRef.current;
 
     const steps = [
       ['Fetching Sentinel-2 rasters...', 30],
@@ -84,7 +89,7 @@ export default function SatellitePreview() {
     ];
     let i = 0;
     const timer = setInterval(() => {
-      if (i < steps.length) {
+      if (!cancelled && myRun === runTokenRef.current && i < steps.length) {
         setStage(steps[i][0]);
         setProgress(steps[i][1]);
         i += 1;
@@ -100,6 +105,7 @@ export default function SatellitePreview() {
           details.crop || 'Mixed Crop',
           details.irrigation || 'Drip'
         );
+        if (cancelled || myRun !== runTokenRef.current) return;
         if (!analysis || !analysis.success) {
           throw new Error((analysis && analysis.message) || 'Satellite analysis failed');
         }
@@ -132,33 +138,47 @@ export default function SatellitePreview() {
               ci90_low: analysis.scan_estimate?.ci90?.low ?? null,
               ci90_high: analysis.scan_estimate?.ci90?.high ?? null,
             });
-            if (saved && saved.success) savedFarm = saved.farm;
+            if (saved && saved.success) {
+              savedFarm = saved.farm;
+              setSaveWarning('');
+            } else if (!cancelled && myRun === runTokenRef.current) {
+              setSaveWarning((saved && saved.message) || 'Analysis finished, but saving this parcel to your account failed.');
+            }
           } catch (e) {
-            console.warn('save-farm failed', e);
+            if (!cancelled && myRun === runTokenRef.current) {
+              setSaveWarning(e?.message || 'Analysis finished, but saving this parcel to your account failed.');
+            }
           }
         }
+        if (cancelled || myRun !== runTokenRef.current) return;
         try {
           localStorage.setItem('carbonx_farm_result', JSON.stringify({ analysis, savedFarm, parcel, details }));
         } catch { /* ignore */ }
 
+        clearInterval(timer);
         setProgress(100);
         setStage('Scan Complete');
         setMrvLocked(true);
       } catch (err) {
         clearInterval(timer);
-        setError(err.message || 'Satellite analysis failed. Please retry.');
+        if (!cancelled && myRun === runTokenRef.current) {
+          setError(err.message || 'Satellite analysis failed. Please retry.');
+        }
       }
     })();
 
-    return () => clearInterval(timer);
-  }, [isAuthenticated, parcel, details]);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isAuthenticated, parcel, details, attemptSeq]);
 
   const retry = () => {
-    startedRef.current = false;
     setError('');
+    setSaveWarning('');
     setProgress(8);
     setStage('Indexing Surface Rasters...');
-    window.location.reload();
+    setAttemptSeq((s) => s + 1);
   };
 
   const handleConfirm = () => {
@@ -204,13 +224,15 @@ export default function SatellitePreview() {
             Processing Band 8 (NIR) & Band 4 (Red) canopy surface rasters for parcel verification.
           </p>
 
-          {error ? (
+          {visibleError ? (
             <div className="mt-6 max-w-md mx-auto bg-rose-950/60 border border-rose-400/50 text-rose-100 rounded-xl p-4 text-xs font-semibold flex flex-col items-center gap-3">
-              <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> {error}</span>
+              <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> {visibleError}</span>
               <div className="flex gap-2">
-                <button onClick={retry} className="px-3 py-1.5 bg-rose-800 hover:bg-rose-700 rounded-lg font-bold flex items-center gap-1.5">
-                  <RotateCcw className="w-3.5 h-3.5" /> Retry Scan
-                </button>
+                {parcel?.geojson && (
+                  <button onClick={retry} className="px-3 py-1.5 bg-rose-800 hover:bg-rose-700 rounded-lg font-bold flex items-center gap-1.5">
+                    <RotateCcw className="w-3.5 h-3.5" /> Retry Scan
+                  </button>
+                )}
                 <button onClick={() => navigate('/farm-map')} className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 rounded-lg font-bold">
                   Back to Map
                 </button>
@@ -228,6 +250,13 @@ export default function SatellitePreview() {
                   style={{ width: `${progress}%` }}
                 />
               </div>
+            </div>
+          )}
+
+          {saveWarning && (
+            <div className="mt-4 max-w-md mx-auto bg-amber-950/70 border border-amber-400/50 text-amber-100 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center gap-2 text-left">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
+              <span>{saveWarning}</span>
             </div>
           )}
 

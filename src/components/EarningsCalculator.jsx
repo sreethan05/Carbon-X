@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useId } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useId } from 'react';
 import { Calculator, Sparkles, Loader2, Info } from 'lucide-react';
 import { calculateEarnings } from '../services/api';
 
@@ -10,35 +10,50 @@ const CROPS = ['Rice', 'Maize', 'Millets', 'Turmeric', 'Cotton', 'Sugarcane', 'C
  * before enrolling. Open endpoint, works even with the database offline.
  */
 export default function EarningsCalculator({ farm }) {
-  const [area, setArea] = useState('');
-  const [crop, setCrop] = useState('Rice');
-  const [ndvi, setNdvi] = useState(0.7);
+  const defaultArea = useMemo(() => {
+    if (!farm) return '';
+    const hectares = parseFloat(
+      farm.areaHectares || farm.area_hectares || farm.area || (farm.acres ? farm.acres / 2.471 : '')
+    );
+    return hectares && !isNaN(hectares) ? hectares.toFixed(2) : '';
+  }, [farm]);
+
+  const defaultCrop = useMemo(() => {
+    const farmCrop = farm?.crop || farm?.crop_type;
+    if (farmCrop && farmCrop !== '—') {
+      const matched = CROPS.find(c => c.toLowerCase() === String(farmCrop).toLowerCase());
+      if (matched) return matched;
+    }
+    return 'Rice';
+  }, [farm]);
+
+  const defaultNdvi = (farm?.ndvi != null && !isNaN(farm.ndvi)) ? parseFloat(farm.ndvi) : 0.7;
+  const defaultFpoVerified = ['REGISTRY', 'REGISTRY_DOC', 'FPO'].includes(String(farm?.badge || '').toUpperCase());
+  const farmKey = farm?.id || farm?.surveyNumber || '';
+
+  const [areaEdit, setAreaEdit] = useState(null);
+  const [cropEdit, setCropEdit] = useState(null);
+  const [ndviEdit, setNdviEdit] = useState(null);
+  const [fpoEdit, setFpoEdit] = useState(null);
   const [hasPhoto, setHasPhoto] = useState(false);
   const [geotagOk, setGeotagOk] = useState(false);
-  const [fpoVerified, setFpoVerified] = useState(false);
   const [result, setResult] = useState(null);
   const [isCalculating, setIsCalculating] = useState(false);
   const [error, setError] = useState('');
 
+  const area = areaEdit && areaEdit.key === farmKey ? areaEdit.val : defaultArea;
+  const crop = cropEdit && cropEdit.key === farmKey ? cropEdit.val : defaultCrop;
+  const ndvi = ndviEdit && ndviEdit.key === farmKey ? ndviEdit.val : defaultNdvi;
+  const fpoVerified = fpoEdit && fpoEdit.key === farmKey ? fpoEdit.val : defaultFpoVerified;
+
+  const setArea = (val) => setAreaEdit({ key: farmKey, val });
+  const setCrop = (val) => setCropEdit({ key: farmKey, val });
+  const setNdvi = (val) => setNdviEdit({ key: farmKey, val });
+  const setFpoVerified = (val) => setFpoEdit({ key: farmKey, val });
+
   const photoInputId = useId();
   const geotagInputId = useId();
   const fpoInputId = useId();
-
-  useEffect(() => {
-    if (farm) {
-      const hectares = parseFloat(
-        farm.areaHectares || farm.area_hectares || farm.area || (farm.acres ? farm.acres / 2.471 : '')
-      );
-      if (hectares && !isNaN(hectares)) setArea(hectares.toFixed(2));
-      const farmCrop = farm.crop || farm.crop_type;
-      if (farmCrop && farmCrop !== '—') {
-        const matched = CROPS.find(c => c.toLowerCase() === String(farmCrop).toLowerCase());
-        if (matched) setCrop(matched);
-      }
-      if (farm.ndvi != null && !isNaN(farm.ndvi)) setNdvi(parseFloat(farm.ndvi));
-      setFpoVerified(['REGISTRY', 'REGISTRY_DOC', 'FPO'].includes(String(farm.badge || '').toUpperCase()));
-    }
-  }, [farm]);
 
   const runEstimate = useCallback(async (customOverrides = {}) => {
     const currentArea = customOverrides.area !== undefined ? customOverrides.area : area;

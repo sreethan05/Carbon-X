@@ -12,6 +12,7 @@ Prerequisites:
 import argparse
 import datetime
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -42,6 +43,12 @@ TABLES_TO_BACKUP = [
     "farm_evidence",
     "kyc_verifications",
     "ground_truth_samples",
+    "consent_records",
+    "privacy_requests",
+    "corporate_settings",
+    "support_tickets",
+    "fpo_members",
+    "land_registry",
 ]
 
 
@@ -58,6 +65,7 @@ def backup(output_dir: str = "backups") -> str:
             "version": "1.0",
             "tables": {},
             "files": [],
+            "checksums": {},
         }
 
         # 1. Export Supabase DB Tables
@@ -95,6 +103,15 @@ def backup(output_dir: str = "backups") -> str:
             manifest["files"].append("evidence")
             print(f"  [OK] Copied evidence directory: {ev_dir}")
 
+        # Record hashes for every staged data file (excluding the manifest,
+        # which would otherwise need a recursive/self-referential checksum).
+        for root, _, filenames in os.walk(temp_stage):
+            for filename in filenames:
+                path = os.path.join(root, filename)
+                relative = os.path.relpath(path, temp_stage).replace(os.sep, "/")
+                with open(path, "rb") as fh:
+                    manifest["checksums"][relative] = hashlib.sha256(fh.read()).hexdigest()
+
         # 4. Write Backup Manifest
         with open(os.path.join(temp_stage, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
@@ -122,7 +139,28 @@ def verify_backup(archive_path: str) -> bool:
                 print("  [FAIL] manifest.json missing from archive")
                 return False
             manifest_file = tar.extractfile("manifest.json")
+            if manifest_file is None:
+                print("  [FAIL] manifest.json unreadable")
+                return False
             manifest = json.loads(manifest_file.read().decode("utf-8"))
+            # Read each regular archive member to force gzip/tar CRC and member
+            # readability checks, then verify the recorded content hashes.
+            for member in tar.getmembers():
+                if not member.isfile() or member.name == "manifest.json":
+                    continue
+                stream = tar.extractfile(member)
+                if stream is None:
+                    print(f"  [FAIL] Archive member unreadable: {member.name}")
+                    return False
+                payload = stream.read()
+                expected = (manifest.get("checksums") or {}).get(member.name)
+                if not expected or hashlib.sha256(payload).hexdigest() != expected:
+                    print(f"  [FAIL] Checksum missing or mismatched: {member.name}")
+                    return False
+            missing = set((manifest.get("checksums") or {})) - set(names)
+            if missing:
+                print(f"  [FAIL] Checksummed files missing from archive: {sorted(missing)}")
+                return False
             print(f"  [OK] Archive valid. Backup timestamp: {manifest.get('timestamp')}")
             print(f"  [OK] Tables included: {list(manifest.get('tables', {}).keys())}")
             print(f"  [OK] Files included: {manifest.get('files', [])}")

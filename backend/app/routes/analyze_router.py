@@ -207,19 +207,156 @@ def analyze(data: AnalyzeModel, current_user: Optional[dict] = Depends(get_curre
 
             B4, B8, B3, B11 = (image.select("B4"), image.select("B8"),
                                image.select("B3"), image.select("B11"))
-            stack = (ndvi.rename("NDVI")
-                     .addBands(image.normalizedDifference(["B3", "B11"]).rename("NDWI"))
-                     .addBands(image.expression("((NIR-RED)/(NIR+RED+0.5))*1.5",
-                                {"NIR": B8, "RED": B4}).rename("SAVI"))
-                     .addBands(B4.rename("B4"))
-                     .addBands(B8.rename("B8"))
-                     .addBands(B11.rename("B11"))
-                     .addBands(collection.map(lambda i: i.normalizedDifference(["B8", "B4"]))
-                               .reduce(ee.Reducer.stdDev()).rename("NDVI_STD"))
-                     .addBands(collection.map(lambda i: i.select("B8"))
-                               .reduce(ee.Reducer.variance()).rename("B8_VAR")))
+            ndvi_col = collection.map(lambda i: i.normalizedDifference(["B8", "B4"]).rename("NDVI"))
 
-            with ThreadPoolExecutor(max_workers=5) as executor:
+            def _add_doy(img):
+                return img.normalizedDifference(["B8", "B4"]).rename("NDVI").addBands(
+                    ee.Image.constant(img.date().getRelative("day", "year")).toInt().rename("doy")
+                )
+
+            pheno = collection.map(_add_doy).select(["NDVI", "doy"]).reduce(
+                ee.Reducer.percentile([20, 80])
+                .combine(ee.Reducer.minMax(), "", True)
+                .combine(ee.Reducer.mean(), "", True)
+            )
+            stack = ee.Image.cat([
+                ndvi.rename("NDVI"),
+                image.normalizedDifference(["B3", "B11"]).rename("NDWI"),
+                image.expression("((NIR-RED)/(NIR+RED+0.5))*1.5", {"NIR": B8, "RED": B4}).rename("SAVI"),
+                B4.rename("B4"),
+                B8.rename("B8"),
+                B11.rename("B11"),
+                ndvi_col.reduce(ee.Reducer.stdDev()).rename("NDVI_STD"),
+                collection.map(lambda i: i.select("B8")).reduce(ee.Reducer.variance()).rename("B8_VAR"),
+                image.normalizedDifference(["B8", "B5"]).rename("NDRE"),
+                image.expression(
+                    "(NIR - RE1) / (NIR + RE1) * (RE3 / RE2)",
+                    {"NIR": B8, "RE1": image.select("B5"), "RE2": image.select("B6"), "RE3": image.select("B7")},
+                ).rename("IRECI"),
+                image.expression("NIR / RE1 - 1", {"NIR": B8, "RE1": image.select("B5")}).rename("CIre"),
+                ndvi_col.max().subtract(ndvi_col.min()).rename("NDVI_RANGE"),
+                pheno.select("NDVI_max").subtract(pheno.select("NDVI_min")).rename("NDVI_AMPLITUDE"),
+                pheno.select("NDVI_mean").multiply(365).rename("NDVI_INTEGRAL"),
+                pheno.select("doy_p20").rename("SOS_DOY"),
+                pheno.select("doy_p80").rename("EOS_DOY"),
+            ])
+
+            # Resolve the most recent completed 12-month agricultural cycle relative
+            # to s2_end so seasonal Kharif/Rabi and S1 SAR features stay aligned
+            # with training even when a scan window spans fewer seasons.
+            end_year = int(s2_end[:4])
+            end_mmdd = s2_end[5:10]
+            kharif_year = end_year - 1 if end_mmdd < "11-01" else end_year
+            rabi_year = end_year - 1 if end_mmdd < "04-01" else end_year
+            s1_start_year = max(2023, min(kharif_year, int(s2_start[:4])))
+
+            def _unwrap_group(raw, section_key):
+                if isinstance(raw, dict):
+                    nested = raw.get(section_key)
+                    if isinstance(nested, dict):
+                        return nested
+                    return raw
+                return {}
+
+            def _safe_group_info(section_key, fn):
+                try:
+                    return _unwrap_group(fn(), section_key)
+                except Exception as exc:
+                    print(f"[analyze] optional {section_key} features unavailable: {exc}")
+                    return {}
+
+            def _ee_collection_nonempty(col) -> bool:
+                sz = col.size().getInfo()
+                if isinstance(sz, (int, float)):
+                    return sz > 0
+                return bool(sz)
+
+            def _fetch_s2():
+                return stack.reduceRegion(
+                    reducer=ee.Reducer.mean(), geometry=polygon, scale=10, maxPixels=1e9,
+                ).getInfo()
+
+            def _fetch_kharif():
+                kharif_col = (
+                    ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
+                    .filterBounds(polygon)
+                    .filterDate(f"{kharif_year}-06-01", f"{kharif_year}-10-31")
+                    .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 20))
+                )
+                if not _ee_collection_nonempty(kharif_col):
+                    return {}
+                return (
+                    kharif_col.map(lambda i: i.normalizedDifference(["B8", "B4"])).mean().rename("KHARIF_NDVI")
+                    .reduceRegion(ee.Reducer.mean(), polygon, 10, maxPixels=1e9)
+                    .getInfo()
+                )
+
+            def _fetch_rabi():
+                rabi_col = (
+                    ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
+                    .filterBounds(polygon)
+                    .filterDate(f"{rabi_year}-11-01", f"{rabi_year + 1}-03-31")
+                    .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 20))
+                )
+                if not _ee_collection_nonempty(rabi_col):
+                    return {}
+                return (
+                    rabi_col.map(lambda i: i.normalizedDifference(["B8", "B4"])).mean().rename("RABI_NDVI")
+                    .reduceRegion(ee.Reducer.mean(), polygon, 10, maxPixels=1e9)
+                    .getInfo()
+                )
+
+            def _fetch_terrain():
+                dem = ee.Image("USGS/SRTMGL1_003")
+                terrain_stack = ee.Image.cat([
+                    dem.select("elevation").rename("ELEVATION"),
+                    ee.Terrain.slope(dem).rename("SLOPE"),
+                    ee.Terrain.aspect(dem).rename("ASPECT"),
+                ])
+                return terrain_stack.reduceRegion(
+                    ee.Reducer.mean(), polygon, 30, maxPixels=1e9,
+                ).getInfo()
+
+            def _fetch_sar():
+                s1_col = (
+                    ee.ImageCollection("COPERNICUS/S1_GRD")
+                    .filterBounds(polygon)
+                    .filterDate(f"{s1_start_year}-01-01", s2_end)
+                    .filter(ee.Filter.eq("instrumentMode", "IW"))
+                    .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VV"))
+                    .filter(ee.Filter.listContains("transmitterReceiverPolarisation", "VH"))
+                )
+                if not _ee_collection_nonempty(s1_col):
+                    return {}
+                s1_med = s1_col.median()
+                sar_stack = ee.Image.cat([
+                    s1_med.select("VV").rename("S1_VV"),
+                    s1_med.select("VH").rename("S1_VH"),
+                    s1_med.select("VV").divide(s1_med.select("VH")).rename("S1_VV_VH_RATIO"),
+                    s1_col.select("VV").reduce(ee.Reducer.stdDev()).rename("S1_VV_STD"),
+                ])
+                return sar_stack.reduceRegion(
+                    ee.Reducer.mean(), polygon, 10, maxPixels=1e9,
+                ).getInfo()
+
+            def _fetch_soilgrids_prior():
+                sg_soc_mean = ee.Image("projects/soilgrids-isric/soc_mean")
+                sg_prior_stack = ee.Image.cat([
+                    (
+                        sg_soc_mean.select("soc_0-5cm_mean").multiply(5.0)
+                        .add(sg_soc_mean.select("soc_5-15cm_mean").multiply(10.0))
+                        .add(sg_soc_mean.select("soc_15-30cm_mean").multiply(15.0))
+                        .divide(300.0)
+                        .rename("SOILGRIDS_SOC_MEAN")
+                    ),
+                    ee.Image("projects/soilgrids-isric/ocs_mean")
+                    .select(["ocs_0-30cm_mean"], ["SOILGRIDS_SOC_STOCK"]),
+                ])
+                return sg_prior_stack.reduceRegion(
+                    ee.Reducer.mean(), polygon, 250, maxPixels=1e9,
+                ).getInfo()
+
+            with ThreadPoolExecutor(max_workers=10) as executor:
                 f_ndvi = executor.submit(
                     _with_ee_backoff,
                     lambda: ndvi.reduceRegion(
@@ -236,11 +373,12 @@ def analyze(data: AnalyzeModel, current_user: Optional[dict] = Depends(get_curre
                     _with_ee_backoff,
                     lambda: polygon.area().getInfo()
                 )
-                f_feat = executor.submit(
-                    lambda: stack.reduceRegion(
-                        reducer=ee.Reducer.mean(), geometry=polygon, scale=10, maxPixels=1e9,
-                    ).getInfo()
-                )
+                f_s2 = executor.submit(_safe_group_info, "s2", _fetch_s2)
+                f_kharif = executor.submit(_safe_group_info, "kharif", _fetch_kharif)
+                f_rabi = executor.submit(_safe_group_info, "rabi", _fetch_rabi)
+                f_terrain = executor.submit(_safe_group_info, "terrain", _fetch_terrain)
+                f_sar = executor.submit(_safe_group_info, "sar", _fetch_sar)
+                f_sg = executor.submit(_safe_group_info, "soilgrids_prior", _fetch_soilgrids_prior)
                 f_scene = executor.submit(
                     lambda: collection.first().get("system:index").getInfo()
                 )
@@ -285,11 +423,22 @@ def analyze(data: AnalyzeModel, current_user: Optional[dict] = Depends(get_curre
                 }
 
             try:
-                feat_values = f_feat.result()
-                real_features = {k: feat_values.get(k) for k in
-                                 ("NDVI", "NDWI", "SAVI", "NDVI_STD", "B4", "B8", "B11", "B8_VAR")}
-                if any(v is None for v in real_features.values()):
-                    real_features = None
+                from app.services.ml_service import FEATURE_ORDER
+                merged_feats = {}
+                for future in (f_s2, f_kharif, f_rabi, f_terrain, f_sar, f_sg):
+                    merged_feats.update(future.result() or {})
+                if merged_feats.get("KHARIF_NDVI") is not None and merged_feats.get("RABI_NDVI") is not None:
+                    merged_feats["SEASONAL_CONTRAST"] = float(
+                        merged_feats["KHARIF_NDVI"] - merged_feats["RABI_NDVI"]
+                    )
+                # Preserve every genuinely extracted non-None value (never zero-fill
+                # or drop unrelated fields if an optional sensor is unavailable;
+                # ml_service enforces the strict per-model feature completeness).
+                real_features = {
+                    k: float(merged_feats[k])
+                    for k in FEATURE_ORDER
+                    if merged_feats.get(k) is not None
+                } or None
             except Exception as e:
                 print(f"[analyze] real feature extraction failed: {e}")
                 real_features = None

@@ -3,7 +3,7 @@ import requests, pandas as pd, time, os
 try:
     from config import DATA
 except ImportError:
-    from src.config import DATA
+    from ml.config import DATA
 
 def download_gbif_india(limit=15000):
     url, all_records, offset = "https://api.gbif.org/v1/occurrence/search", [], 0

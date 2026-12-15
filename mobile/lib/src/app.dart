@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,6 +8,41 @@ import 'theme.dart';
 
 List<Map<String, dynamic>> _rows(Object? value) =>
     value is List ? value.whereType<Map<String, dynamic>>().toList() : const [];
+
+double? parseDecimal(Object? value) {
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value.trim());
+  return null;
+}
+
+class IndianPhoneFormatter extends TextInputFormatter {
+  const IndianPhoneFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    if (!newValue.composing.isCollapsed) return newValue;
+    var digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 10 && digits.startsWith('91')) {
+      digits = digits.substring(2);
+    } else if (digits.length > 10 && digits.startsWith('0')) {
+      digits = digits.substring(1);
+    }
+    if (digits.length > 10) digits = digits.substring(0, 10);
+    final selection = newValue.selection;
+    final offset = selection.baseOffset.clamp(0, digits.length);
+    final extent = selection.extentOffset.clamp(0, digits.length);
+    return TextEditingValue(
+      text: digits,
+      selection: TextSelection(
+        baseOffset: offset,
+        extentOffset: extent,
+        affinity: selection.affinity,
+        isDirectional: selection.isDirectional,
+      ),
+    );
+  }
+}
 
 class CarbonXApp extends StatefulWidget {
   const CarbonXApp({super.key, required this.api, required this.session});
@@ -165,12 +201,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextField(
                     controller: phone,
                     keyboardType: TextInputType.phone,
-                    maxLength: 10,
                     readOnly: otpSent || busy,
                     autofillHints: const [
                       AutofillHints.telephoneNumberNational,
                     ],
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: const [IndianPhoneFormatter()],
                     decoration: const InputDecoration(
                       labelText: 'Mobile number',
                       prefixText: '+91 ',
@@ -274,13 +309,14 @@ class MobileShell extends StatefulWidget {
 
 class _MobileShellState extends State<MobileShell> {
   int index = 0;
+  final Set<int> _visited = {0};
 
   @override
   Widget build(BuildContext context) {
     final pages = [
       DashboardPage(api: widget.api, session: widget.session),
       MarketplacePage(api: widget.api),
-      WalletPage(api: widget.api),
+      WalletPage(api: widget.api, session: widget.session),
       TrustPage(api: widget.api),
       ProfilePage(session: widget.session),
     ];
@@ -294,10 +330,19 @@ class _MobileShellState extends State<MobileShell> {
           ],
         ),
       ),
-      body: IndexedStack(index: index, children: pages),
+      body: IndexedStack(
+        index: index,
+        children: [
+          for (var pageIndex = 0; pageIndex < pages.length; pageIndex++)
+            _visited.contains(pageIndex) ? pages[pageIndex] : const SizedBox(),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
-        onDestinationSelected: (value) => setState(() => index = value),
+        onDestinationSelected: (value) => setState(() {
+          index = value;
+          _visited.add(value);
+        }),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.grid_view_outlined),
@@ -397,6 +442,18 @@ class DashboardPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final role = session.role?.toLowerCase();
+    if (role != null && role.isNotEmpty && role != 'farmer') {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: EmptyCard(
+            message:
+                'Your ${session.role} workspace is not available in this mobile app. Sign in with a farmer account to view farm data.',
+          ),
+        ),
+      );
+    }
     return AsyncPage(
       loader: () => api.get('/me'),
       builder: (context, data) {
@@ -404,7 +461,7 @@ class DashboardPage extends StatelessWidget {
         final farms = _rows(data['farms']);
         final credits = farms.fold<double>(0, (sum, item) {
           final value = item['total_credits'];
-          return sum + (value is num ? value.toDouble() : 0);
+          return sum + (parseDecimal(value) ?? 0);
         });
         return ListView(
           padding: const EdgeInsets.all(18),
@@ -463,7 +520,7 @@ class DashboardPage extends StatelessWidget {
                     ),
                     subtitle: Text(
                       '${farm['crop_type'] ?? 'Mixed crop'} · ${farm['area_hectares'] ?? '—'} ha'
-                      '\n${farm['status'] ?? 'PENDING'} · ${farm['total_credits'] ?? 0} estimated credits',
+                      '\n${farm['status'] ?? 'PENDING'} · ${(parseDecimal(farm['total_credits']) ?? 0).toStringAsFixed(1)} estimated credits',
                     ),
                     isThreeLine: true,
                   ),
@@ -540,7 +597,8 @@ class MarketplacePage extends StatelessWidget {
                         spacing: 14,
                         runSpacing: 6,
                         children: [
-                          if (row['price_per_credit'] case final num price)
+                          if (parseDecimal(row['price_per_credit'])
+                              case final double price)
                             Text(
                               '₹${price.toStringAsFixed(2)} per credit',
                               style: const TextStyle(
@@ -548,7 +606,8 @@ class MarketplacePage extends StatelessWidget {
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                          if (row['total_credits'] case final num credits)
+                          if (parseDecimal(row['total_credits'])
+                              case final double credits)
                             Text('$credits estimated credits'),
                           if (row['listing_model'] case final String model)
                             Text(model),
@@ -567,61 +626,80 @@ class MarketplacePage extends StatelessWidget {
 }
 
 class WalletPage extends StatelessWidget {
-  const WalletPage({super.key, required this.api});
+  const WalletPage({super.key, required this.api, required this.session});
   final ApiClient api;
+  final SessionStore session;
   @override
-  Widget build(BuildContext context) => AsyncPage(
-    loader: () => api.get('/wallet'),
-    builder: (context, data) {
-      final transactions = _rows(data['transactions']);
-      final farmerShare = data['farmer_share_total'];
-      return ListView(
-        padding: const EdgeInsets.all(18),
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          const SectionTitle('Wallet & settlement ledger'),
-          if (data['demo_mode'] == true) const Text('Demo wallet'),
-          const SizedBox(height: 14),
-          WorkspaceHeading(
-            icon: Icons.account_balance_wallet_outlined,
-            label: 'Farmer share total',
-            title: farmerShare is num
-                ? '₹${farmerShare.toStringAsFixed(2)}'
-                : 'Unavailable',
-            description: data['payout_note']?.toString(),
+  Widget build(BuildContext context) {
+    final role = session.role?.toLowerCase();
+    if (role != null && role.isNotEmpty && role != 'farmer') {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: EmptyCard(
+            message:
+                'Your ${session.role} workspace is not available in this mobile app. Sign in with a farmer account to view wallet data.',
           ),
-          const SizedBox(height: 20),
-          const SectionTitle('Transactions'),
-          if (transactions.isEmpty)
-            const EmptyCard(message: 'No transactions yet.'),
-          ...transactions.map((tx) {
-            final share = tx['farmer_share'];
-            final status = tx['status']?.toString().replaceAll('_', ' ');
-            final hash = tx['ledger_hash'];
-            final details = [
-              if (tx['date'] case final String date when date.isNotEmpty) date,
-              if (status != null) status,
-              if (hash is String && hash.isNotEmpty) 'Ledger hash: $hash',
-            ];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Card(
-                child: ListTile(
-                  leading: const Icon(Icons.receipt_long_outlined),
-                  title: Text(
-                    share is num
-                        ? '₹${share.toStringAsFixed(2)}'
-                        : 'Share unavailable',
-                  ),
-                  subtitle: details.isEmpty ? null : Text(details.join('\n')),
-                ),
-              ),
-            );
-          }),
-        ],
+        ),
       );
-    },
-  );
+    }
+    return AsyncPage(
+      loader: () => api.get('/wallet'),
+      builder: (context, data) {
+        final transactions = _rows(data['transactions']);
+        final farmerShare = data['farmer_share_total'];
+        final farmerAmount = parseDecimal(farmerShare);
+        return ListView(
+          padding: const EdgeInsets.all(18),
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SectionTitle('Wallet & settlement ledger'),
+            if (data['demo_mode'] == true) const Text('Demo wallet'),
+            const SizedBox(height: 14),
+            WorkspaceHeading(
+              icon: Icons.account_balance_wallet_outlined,
+              label: 'Farmer share total',
+              title: farmerAmount != null
+                  ? '₹${farmerAmount.toStringAsFixed(2)}'
+                  : 'Unavailable',
+              description: data['payout_note']?.toString(),
+            ),
+            const SizedBox(height: 20),
+            const SectionTitle('Transactions'),
+            if (transactions.isEmpty)
+              const EmptyCard(message: 'No transactions yet.'),
+            ...transactions.map((tx) {
+              final share = tx['farmer_share'];
+              final shareAmount = parseDecimal(share);
+              final status = tx['status']?.toString().replaceAll('_', ' ');
+              final hash = tx['ledger_hash'];
+              final details = [
+                if (tx['date'] case final String date when date.isNotEmpty)
+                  date,
+                if (status != null) status,
+                if (hash is String && hash.isNotEmpty) 'Ledger hash: $hash',
+              ];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.receipt_long_outlined),
+                    title: Text(
+                      shareAmount != null
+                          ? '₹${shareAmount.toStringAsFixed(2)}'
+                          : 'Share unavailable',
+                    ),
+                    subtitle:
+                        details.isEmpty ? null : Text(details.join('\n')),
+                  ),
+                ),
+              );
+            }),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class TrustPage extends StatelessWidget {
@@ -719,6 +797,7 @@ class ProfilePage extends StatelessWidget {
                       session.phone ?? 'Authenticated session',
                       style: const TextStyle(color: CarbonXTheme.muted),
                     ),
+                    Text('Role: ${session.role ?? 'farmer (default)'}'),
                   ],
                 ),
               ),

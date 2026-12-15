@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Building2, Users, FileText, AlertTriangle, CheckCircle2, Search,
@@ -74,33 +74,64 @@ export default function FPODashboard() {
     }
   };
 
+  const onboardTimerRef = useRef(null);
+  const poolTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (onboardTimerRef.current) clearTimeout(onboardTimerRef.current);
+    if (poolTimerRef.current) clearTimeout(poolTimerRef.current);
+  }, []);
+
+  const fetchAllFpoData = useCallback(async () => {
+    const [farmersRes, pendingRes, flaggedRes, certsRes, listingsRes] = await Promise.all([
+      getFpoFarmers(), getFpoPending(), getFpoFlagged(), getCertificates(), getMarketplaceListings({ status: 'all' }),
+    ]);
+    return { farmersRes, pendingRes, flaggedRes, certsRes, listingsRes };
+  }, []);
+
+  const applyAllFpoData = useCallback(({ farmersRes, pendingRes, flaggedRes, certsRes, listingsRes }) => {
+    const firstError = [farmersRes, pendingRes, flaggedRes].find((r) => !r || r.success === false);
+    if (firstError && !farmersRes?.success) {
+      setLoadError(firstError.message || 'Could not load FPO member roster.');
+    }
+    const farmers = (farmersRes && farmersRes.farmers) || [];
+    setFarmersList(farmers);
+    setSelectedFarmerIds(new Set(farmers.filter(f => f.status === 'VERIFIED' && (parseFloat(f.credits) || 0) > 0).map(f => f.id)));
+    setStats({
+      totalFarmers: (farmersRes && farmersRes.total_farmers) || 0,
+      totalAcreageHa: (farmersRes && farmersRes.total_hectares) || 0,
+      pooledCredits: (farmersRes && farmersRes.pooled_credits) || 0,
+    });
+    setPendingQueue((pendingRes && pendingRes.pending) || []);
+    setFlaggedList((flaggedRes && flaggedRes.flagged) || []);
+    setCertificates((certsRes && certsRes.success && certsRes.certificates) || []);
+    setFpoListings((listingsRes && listingsRes.listings) || []);
+    setLoading(false);
+  }, []);
+
   const loadAll = async () => {
     setLoading(true);
     setLoadError('');
     try {
-      const [farmersRes, pendingRes, flaggedRes, certsRes, listingsRes] = await Promise.all([
-        getFpoFarmers(), getFpoPending(), getFpoFlagged(), getCertificates(), getMarketplaceListings({ status: 'all' }),
-      ]);
-      const farmers = (farmersRes && farmersRes.farmers) || [];
-      setFarmersList(farmers);
-      setSelectedFarmerIds(new Set(farmers.filter(f => f.status === 'VERIFIED' && (parseFloat(f.credits) || 0) > 0).map(f => f.id)));
-      setStats({
-        totalFarmers: (farmersRes && farmersRes.total_farmers) || 0,
-        totalAcreageHa: (farmersRes && farmersRes.total_hectares) || 0,
-        pooledCredits: (farmersRes && farmersRes.pooled_credits) || 0,
-      });
-      setPendingQueue((pendingRes && pendingRes.pending) || []);
-      setFlaggedList((flaggedRes && flaggedRes.flagged) || []);
-      setCertificates((certsRes && certsRes.success && certsRes.certificates) || []);
-      setFpoListings((listingsRes && listingsRes.listings) || []);
+      applyAllFpoData(await fetchAllFpoData());
     } catch {
       setLoadError('FPO services unreachable. Is the backend running?');
-    } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => {
+    let active = true;
+    fetchAllFpoData()
+      .then((res) => { if (active) applyAllFpoData(res); })
+      .catch(() => {
+        if (active) {
+          setLoadError('FPO services unreachable. Is the backend running?');
+          setLoading(false);
+        }
+      });
+    return () => { active = false; };
+  }, [fetchAllFpoData, applyAllFpoData]);
 
   const handleOnboardSubmit = async (e) => {
     e.preventDefault();
@@ -125,7 +156,8 @@ export default function FPODashboard() {
         setOnboardSuccess(true);
         setOnboardData({ name: '', phone: '', survey_number: '', acreage: '', mandal: '', village: '' });
         await loadAll();
-        setTimeout(() => setOnboardSuccess(false), 4000);
+        if (onboardTimerRef.current) clearTimeout(onboardTimerRef.current);
+        onboardTimerRef.current = setTimeout(() => setOnboardSuccess(false), 4000);
       } else {
         setOnboardError((res && res.message) || 'Onboarding failed');
       }
@@ -299,7 +331,8 @@ export default function FPODashboard() {
           listingId: res.id || (res.listing && res.listing.id),
         });
         await loadAll();
-        setTimeout(() => setPoolPublishSuccess(null), 8000);
+        if (poolTimerRef.current) clearTimeout(poolTimerRef.current);
+        poolTimerRef.current = setTimeout(() => setPoolPublishSuccess(null), 8000);
       } else {
         setPoolPublishError((res && res.message) || 'Failed to publish pooled listing to marketplace.');
       }
@@ -887,6 +920,30 @@ export default function FPODashboard() {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-carbon-800 mb-1">Mandal</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Bonakal"
+                  value={onboardData.mandal}
+                  onChange={e => setOnboardData({ ...onboardData, mandal: e.target.value })}
+                  className="w-full px-3 py-2 bg-surface-sage/40 border border-forest-200 rounded-xl text-xs text-carbon-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-carbon-800 mb-1">Village</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Narayanapuram"
+                  value={onboardData.village}
+                  onChange={e => setOnboardData({ ...onboardData, village: e.target.value })}
+                  className="w-full px-3 py-2 bg-surface-sage/40 border border-forest-200 rounded-xl text-xs text-carbon-900 focus:outline-none"
+                />
+              </div>
+
               <div className="md:col-span-2 pt-2">
                 <button
                   type="submit"
@@ -1033,7 +1090,7 @@ export default function FPODashboard() {
 
                         <button
                           type="button"
-                          onClick={() => navigate(`/passport/${fl.id}`)}
+                          onClick={() => navigate(`/farmer/passport/${fl.id}`)}
                           className="text-xs text-primary font-bold hover:underline flex items-center gap-1 shrink-0"
                         >
                           <span>View Farm Passport</span>
@@ -1059,19 +1116,19 @@ export default function FPODashboard() {
                           <div className="bg-white/80 border border-amber-200 rounded-lg p-2.5">
                             <span className="text-[10px] text-agriText-muted block uppercase">Previous Sentinel-2 NDVI</span>
                             <span className="font-mono font-bold text-carbon-900 text-sm">
-                              {fl.last_monitor_ndvi != null ? Number(fl.last_monitor_ndvi).toFixed(2) : '0.72 (Baseline)'}
+                              {fl.last_monitor_ndvi != null ? Number(fl.last_monitor_ndvi).toFixed(2) : 'Unavailable'}
                             </span>
                           </div>
                           <div className="bg-white/80 border border-amber-200 rounded-lg p-2.5">
                             <span className="text-[10px] text-agriText-muted block uppercase">Current Revisit NDVI</span>
                             <span className="font-mono font-bold text-rose-700 text-sm">
-                              {fl.ndvi != null ? Number(fl.ndvi).toFixed(2) : '0.54 (Recent scan)'}
+                              {fl.ndvi != null ? Number(fl.ndvi).toFixed(2) : 'No revisit scan'}
                             </span>
                           </div>
                           <div className="bg-white/80 border border-amber-200 rounded-lg p-2.5">
                             <span className="text-[10px] text-agriText-muted block uppercase">Calculated NDVI Drop</span>
                             <span className="font-mono font-bold text-amber-900 text-sm">
-                              {dropValue != null ? `-${dropValue.toFixed(2)}` : '-0.18 (Drop ≥ 0.15)'}
+                              {dropValue != null ? `-${dropValue.toFixed(2)}` : '—'}
                             </span>
                             {isThresholdExceeded && (
                               <span className="text-[10px] text-rose-700 font-semibold ml-1">Threshold exceeded</span>

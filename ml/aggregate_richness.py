@@ -4,7 +4,7 @@ import pandas as pd
 try:
     from config import DATA, GRID_SIZE
 except ImportError:
-    from src.config import DATA, GRID_SIZE
+    from ml.config import DATA, GRID_SIZE
 
 def aggregate():
     csv_in = os.path.join(DATA, "gbif_raw_large.csv")

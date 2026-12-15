@@ -241,6 +241,188 @@ class AnalyzeRouteConcurrencyAndFallbackTests(unittest.TestCase):
         self.assertIn("area_hectares", body)
         self.assertIn("total_credits", body)
 
+    def test_analyze_live_ee_mock_preserves_partial_features_and_completed_cycle(self):
+        from unittest.mock import MagicMock, patch
+        from app import gee_runtime
+
+        def _make_chain(payload):
+            class _ScalarMock:
+                def __init__(self, val):
+                    self._val = val
+
+                def getInfo(self):
+                    return self._val
+
+                def get(self, _idx):
+                    return self
+
+            class _ChainMock:
+                def __call__(self, *args, **kwargs):
+                    return self
+
+                def __getitem__(self, _key):
+                    return self
+
+                def __getattr__(self, name):
+                    if name.startswith("__") and name.endswith("__"):
+                        raise AttributeError(name)
+                    if name == "getInfo":
+                        return lambda: payload
+                    if name == "get":
+                        return lambda k: _ScalarMock(0.58) if k == "NDVI" else (
+                            _ScalarMock("S2A_TEST") if k == "system:index" else self
+                        )
+                    if name == "values":
+                        return lambda: _ScalarMock(0.42)
+                    if name == "area":
+                        return lambda: _ScalarMock(10000.0)
+                    return self
+
+            return _ChainMock()
+
+        payload = {
+            "s2": {"NDVI": 0.58, "NDWI": -0.2, "SAVI": 0.45, "B4": 900.0, "B8": 2800.0, "B11": 2100.0,
+                   "NDVI_STD": 0.08, "B8_VAR": 500000.0, "NDRE": 0.35, "IRECI": 0.4, "CIre": 1.1,
+                   "NDVI_RANGE": 0.4, "NDVI_AMPLITUDE": 0.4, "NDVI_INTEGRAL": 150.0, "SOS_DOY": 60.0, "EOS_DOY": 290.0},
+            "kharif": {"KHARIF_NDVI": 0.62},
+            "rabi": {},
+            "terrain": {"ELEVATION": 120.0, "SLOPE": 2.0, "ASPECT": 180.0},
+            "sar": {},
+            "soilgrids_prior": {"SOILGRIDS_SOC_MEAN": 12.0, "SOILGRIDS_SOC_STOCK": 46.8},
+        }
+        chain = _make_chain(payload)
+        fake_ee = MagicMock()
+        fake_ee.Geometry.Polygon.return_value = chain
+        fake_ee.ImageCollection.return_value = chain
+        fake_ee.Image.return_value = chain
+        fake_ee.Image.cat.return_value = chain
+        fake_ee.Image.constant.return_value = chain
+        fake_ee.Terrain.slope.return_value = chain
+        fake_ee.Terrain.aspect.return_value = chain
+        fake_ee.Dictionary.return_value = chain
+
+        good_poly = {
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[80.38, 17.01], [80.39, 17.01], [80.39, 17.02], [80.38, 17.02], [80.38, 17.01]]],
+            },
+        }
+        with patch.object(gee_runtime, "earth_engine_ready", True), \
+             patch.dict("sys.modules", {"ee": fake_ee}), \
+             patch("app.routes.analyze_router._with_ee_backoff", side_effect=lambda fn: fn()):
+            res = client.post("/analyze", json={"geojson": good_poly, "crop_type": "Rice"})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["success"], body)
+        self.assertAlmostEqual(body["ndvi"], 0.58, places=2)
+        self.assertIn("ci90", body["scan_estimate"])
+        self.assertGreater(body["carbon_tonnes"], 0)
+
+    def test_analyze_live_ee_guards_empty_s1_and_denied_soilgrids(self):
+        from unittest.mock import MagicMock, patch
+        from app import gee_runtime
+
+        payload = {
+            "s2": {"NDVI": 0.58, "NDWI": -0.2, "SAVI": 0.45, "B4": 900.0, "B8": 2800.0, "B11": 2100.0,
+                   "NDVI_STD": 0.08, "B8_VAR": 500000.0, "NDRE": 0.35, "IRECI": 0.4, "CIre": 1.1,
+                   "NDVI_RANGE": 0.4, "NDVI_AMPLITUDE": 0.4, "NDVI_INTEGRAL": 150.0, "SOS_DOY": 60.0, "EOS_DOY": 290.0},
+            "kharif": {"KHARIF_NDVI": 0.62},
+            "rabi": {},
+            "terrain": {"ELEVATION": 120.0, "SLOPE": 2.0, "ASPECT": 180.0},
+        }
+
+        class _ScalarMock:
+            def __init__(self, val):
+                self._val = val
+
+            def getInfo(self):
+                return self._val
+
+            def get(self, _idx):
+                return self
+
+        class _ChainMock:
+            def __call__(self, *args, **kwargs):
+                return self
+
+            def __getitem__(self, _key):
+                return self
+
+            def __getattr__(self, name):
+                if name.startswith("__") and name.endswith("__"):
+                    raise AttributeError(name)
+                if name == "getInfo":
+                    return lambda: payload
+                if name == "get":
+                    return lambda k: _ScalarMock(0.58) if k == "NDVI" else (
+                        _ScalarMock("S2A_TEST") if k == "system:index" else self
+                    )
+                if name == "values":
+                    return lambda: _ScalarMock(0.42)
+                if name == "area":
+                    return lambda: _ScalarMock(10000.0)
+                return self
+
+        chain = _ChainMock()
+        s1_chain = MagicMock()
+        s1_chain.filterBounds.return_value = s1_chain
+        s1_chain.filterDate.return_value = s1_chain
+        s1_chain.filter.return_value = s1_chain
+        s1_chain.size.return_value.getInfo.return_value = 0
+
+        def _image_collection(asset_id):
+            if asset_id == "COPERNICUS/S1_GRD":
+                return s1_chain
+            return chain
+
+        def _image(asset_id=None):
+            if isinstance(asset_id, str) and asset_id.startswith("projects/soilgrids-isric/"):
+                raise RuntimeError("EE asset access denied")
+            return chain
+
+        fake_ee = MagicMock()
+        fake_ee.Geometry.Polygon.return_value = chain
+        fake_ee.ImageCollection.side_effect = _image_collection
+        fake_ee.Image.side_effect = _image
+        fake_ee.Image.cat.return_value = chain
+        fake_ee.Image.constant.return_value = chain
+        fake_ee.Terrain.slope.return_value = chain
+        fake_ee.Terrain.aspect.return_value = chain
+
+        good_poly = {
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[80.38, 17.01], [80.39, 17.01], [80.39, 17.02], [80.38, 17.02], [80.38, 17.01]]],
+            },
+        }
+        captured = {}
+
+        def _capture_predict(**kwargs):
+            captured["features"] = kwargs.get("features")
+            return {
+                "biodiversity_score": 55.0,
+                "ml_source": "heuristic_ndvi",
+                "confidence": 0.4,
+                "ci90": [40.0, 70.0],
+                "confidence_basis": "test",
+            }
+
+        with patch.object(gee_runtime, "earth_engine_ready", True), \
+             patch.dict("sys.modules", {"ee": fake_ee}), \
+             patch("app.routes.analyze_router._with_ee_backoff", side_effect=lambda fn: fn()), \
+             patch("app.services.ml_service.predict_biodiversity", side_effect=_capture_predict):
+            res = client.post("/analyze", json={"geojson": good_poly, "crop_type": "Rice"})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertTrue(body["success"], body)
+        self.assertIsNotNone(captured.get("features"))
+        self.assertEqual(captured["features"].get("NDVI"), 0.58)
+        self.assertEqual(captured["features"].get("ELEVATION"), 120.0)
+        self.assertEqual(captured["features"].get("KHARIF_NDVI"), 0.62)
+        s1_chain.median.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

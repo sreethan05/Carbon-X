@@ -6,11 +6,10 @@ the platform's public transparency surface: farmer identities stay anonymized,
 financial splits stay private, and everything else is exactly what the ledger
 proves.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, HTTPException
 
 from app import config as app_config
-from app import supabase_db as db
-from app.services import credit_engine, ledger, market_store
+from app.services import ledger
 
 router = APIRouter(tags=["public"])
 
@@ -30,47 +29,42 @@ def _impact_equivalents(tco2e: float) -> dict:
 @router.get("/verify/{cert_id}")
 def public_verify(cert_id: str):
     """Public, unauthenticated verification of a retired credit batch."""
-    rows = None
-    if not db.is_ready():
-        rows = [r for r in market_store.all_rows()
-                if str(r.get("status")).lower() in ("sold", "retired")]
-    else:
-        try:
-            sb = db._client()
-            rows = (sb.table("marketplace_listings").select("*")
-                    .in_("status", ["Sold", "Retired"]).execute().data) or []
-        except Exception as e:
-            return {"success": False, "message": str(e)}
-
-    from app.routes.trust_router import _cert_id_for_listing
-    row = next((r for r in rows if _cert_id_for_listing(r.get("id")) == cert_id), None)
-    if not row:
-        return {"success": False, "code": "NOT_FOUND",
-                "message": "No retired certificate found for this ID. Check the ID on the PDF certificate."}
-
-    farm_id = row.get("farm_id") or ""
+    import importlib
+    trust_mod = importlib.import_module("app.routes.trust_router")
+    try:
+        cert = trust_mod._certificate_or_404(cert_id, None)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="Certificate not found", headers={"X-Error-Code": "NOT_FOUND"})
+        raise
+    if (
+        str(cert.get("status") or "").upper() != "RETIRED"
+        or str(cert.get("dispute_status") or "NONE").upper() == "OPEN"
+    ):
+        raise HTTPException(status_code=404, detail="Certificate not found", headers={"X-Error-Code": "NOT_FOUND"})
+    cert = trust_mod._sanitize_certificate_for_caller(cert, None)
+    farm_id = str(cert.get("farm_id") or "")
     chain = ledger.get_chain(farm_id) if farm_id else []
-    verification = ledger.verify_chain(farm_id) if farm_id else {"valid": False, "length": 0}
-
-    farmer_name = row.get("farmer_name") or "Verified Smallholder"
-    first_name = farmer_name.split(" ")[0]
-    location = row.get("location") or "Telangana, India"
+    verification = (
+        ledger.verify_chain(farm_id)
+        if farm_id
+        else {"valid": False, "length": 0, "tail_hash": None}
+    )
+    ledger_verified = bool(farm_id) and bool(chain) and bool(verification.get("valid"))
+    volume = round(float(cert.get("volume_mt") or cert.get("credits") or cert.get("total_credits") or 0), 2)
+    location = cert.get("location") or "Telangana, India"
     district = location.split(",")[-2].strip() if "," in location else location
-
-    credits = float(row.get("total_credits") or 0)
-    volume = round(credits, 2)
-    retired = str(row.get("status")).lower() == "retired"
 
     return {
         "success": True,
         "certificate_id": cert_id,
-        "status": "RETIRED" if retired else "HELD_IN_ESCROW",
+        "status": "RETIRED" if ledger_verified else "UNVERIFIED",
         "credits_tco2e": volume,
-        "crop": row.get("crop"),
+        "crop": cert.get("crop"),
         "region": district,
         "farmer": {
-            "display_name": f"{first_name} (Verified Smallholder)",
-            "verification_badge": "Registry-verified" if retired else "Document-verified",
+            "display_name": "Verified Telangana Smallholder",
+            "verification_badge": "Registry-verified",
             "note": "Full identity protected — verification proves the practice, not the person",
         },
         "methodology": {
@@ -84,10 +78,9 @@ def public_verify(cert_id: str):
             "events": [{"seq": e["seq"], "type": e["type"], "ts": e["ts"],
                         "hash": e["hash"], "prev_hash": e["prev_hash"]}
                        for e in chain],
-            "verified": verification["valid"],
-            "tail_hash": verification["tail_hash"],
-            "public_recompute": f"GET /ledger/{farm_id}",
+            "verified": ledger_verified,
+            "tail_hash": verification.get("tail_hash"),
+            "public_recompute": "GET /ledger/{farm_id}",
         },
-        "escrow_ref": row.get("tx_hash"),
-        "verified_at": (row.get("updated_at") or row.get("created_at") or "")[:10],
+        "verified_at": str(cert.get("retired_at") or cert.get("created_at") or "")[:10],
     }

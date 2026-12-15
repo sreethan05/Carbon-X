@@ -151,20 +151,23 @@ export default function FarmOwnershipVerification() {
         setPipelineDone(true);
 
         const fields = data.extracted_fields || data.fields || {};
-        if (fields.survey_number && (!surveyInput || surveyInput === '124/A')) {
-          setSurveyInput(fields.survey_number);
+        const parsedSurvey = fields.survey_no || fields.survey_number || '';
+        const parsedHectares = Number(fields.extent_hectares ?? fields.total_extent_hectares);
+        const parsedAcres = Number(fields.extent_acres ?? fields.total_extent_acres);
+        if (parsedSurvey && (!surveyInput || surveyInput === '124/A')) {
+          setSurveyInput(parsedSurvey);
         }
 
         // If no registry lookup has been performed yet, initialize metadata display from document fields
-        if (!registryResult && (fields.survey_number || fields.pattadar_name || fields.village)) {
-          const areaHa = typeof fields.total_extent_hectares === 'number' && !isNaN(fields.total_extent_hectares) && fields.total_extent_hectares > 0
-            ? fields.total_extent_hectares
-            : typeof fields.total_extent_acres === 'number' && !isNaN(fields.total_extent_acres) && fields.total_extent_acres > 0
-              ? Math.round(fields.total_extent_acres * 0.404686 * 100) / 100
+        if (!registryResult && (parsedSurvey || fields.pattadar_name || fields.village)) {
+          const areaHa = Number.isFinite(parsedHectares) && parsedHectares > 0
+            ? parsedHectares
+            : Number.isFinite(parsedAcres) && parsedAcres > 0
+              ? Math.round(parsedAcres * 0.404686 * 100) / 100
               : null;
           setRegistryResult({
             found: false,
-            surveyNumber: fields.survey_number || surveyInput || 'Document-Verified',
+            surveyNumber: parsedSurvey || surveyInput || 'Document-Verified',
             ownerName: fields.pattadar_name || user?.name || '—',
             village: fields.village || user?.village || '—',
             mandal: fields.mandal || user?.district || '—',
@@ -180,6 +183,8 @@ export default function FarmOwnershipVerification() {
           });
           setSearchDone(true);
         }
+      } else if (data?.status === 401 || data?.code === 'UNAUTHORIZED') {
+        setParseError('Please sign in first so your document can be verified against your account.');
       } else {
         setParseError((data && (data.message || data.detail)) || 'Document parsing failed — verify the file and retry.');
       }

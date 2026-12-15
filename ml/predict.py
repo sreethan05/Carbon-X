@@ -6,7 +6,7 @@ import pandas as pd
 try:
     from config import ARTIFACTS, FEATURE_COLS
 except ImportError:
-    from src.config import ARTIFACTS, FEATURE_COLS
+    from ml.config import ARTIFACTS, FEATURE_COLS
 
 model_path = os.path.join(ARTIFACTS, "biodiversity_quantile_0.5.pkl")
 scaler_path = os.path.join(ARTIFACTS, "feature_scaler.pkl")
